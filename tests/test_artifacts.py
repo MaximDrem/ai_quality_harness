@@ -278,6 +278,42 @@ class ArtifactTests(unittest.TestCase):
             self.assertEqual(context.paths(["final"]), [str(second)])
             self.assertIn(str(second), context.select(["final_message"])[0].text)
 
+    def test_last_explicit_same_name_path_selects_root_final_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            final = work / "US02.xlsx"
+            source = work / "chat-helpers" / "us02-edit" / "US02.xlsx"
+            source.parent.mkdir(parents=True)
+            final.write_bytes(b"final")
+            source.write_bytes(b"source")
+            text = (
+                f"Исходник сохранён в `{source.relative_to(work)}`.\n"
+                "Готовая книга: `US02.xlsx'"
+            )
+            part = SimpleNamespace(
+                type="message.part.updated",
+                properties={"part": {"type": "text", "messageID": "message", "text": text}},
+            )
+            updated = SimpleNamespace(
+                type="message.updated",
+                properties={"info": {"id": "message", "role": "assistant", "finish": "stop", "time": {"completed": 1}}},
+            )
+            result = SimpleNamespace(artifacts=[], events=[part, updated])
+            case = TestCase(id="US02-02", user_phrase="test", skill="demo", artifact_type=".xlsx")
+            context = ArtifactCollector(case, work).finalize(result, [])
+            self.assertEqual(context.paths(["final"]), [str(final)])
+
+    def test_ambiguous_fallback_final_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "US02.xlsx").write_bytes(b"root")
+            nested = work / "nested" / "US02.xlsx"
+            nested.parent.mkdir()
+            nested.write_bytes(b"nested")
+            case = TestCase(id="ambiguous", user_phrase="test", skill="demo", artifact_type=".xlsx")
+            with self.assertRaisesRegex(ValueError, "неоднозначен"):
+                ArtifactCollector(case, work).finalize(SimpleNamespace(artifacts=[], events=[]), [])
+
     def test_final_message_can_be_the_only_required_artifact(self):
         part = SimpleNamespace(
             type="message.part.updated",

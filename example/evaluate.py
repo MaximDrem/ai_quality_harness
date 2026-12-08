@@ -20,6 +20,7 @@ from .cases import (
     validate_case_output,
 )
 from .checks.functional import run_functional_checks
+from .checks.functional.xlsx.layout_resolver import prepare_xlsx_layouts
 from .config import CASES_DIR, WORK_DIRS_DIR, case_runs_dir
 from .logs import write_case_log
 from .models import Artifact, ArtifactContext, Check, CheckResult, RunResult, TestCase
@@ -143,6 +144,7 @@ async def evaluate_case(
 
     final_paths = context.paths(["final"])
     process_context(context)
+    await prepare_xlsx_layouts(case, context)
     write_case_log(
         runs_dir,
         case,

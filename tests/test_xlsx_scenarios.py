@@ -30,10 +30,12 @@ def make_artifact(path, role, name):
     return artifact
 
 
-def evaluate(handler, source_path, final_path, options):
+def evaluate(handler, source_path, final_path, options, hints=None):
+    final = make_artifact(final_path, "final", "workbook")
+    final.structure_hints.update(hints or {})
     items = [
         make_artifact(source_path, "source", "source"),
-        make_artifact(final_path, "final", "workbook"),
+        final,
     ]
     check = Check(
         text=handler,
@@ -151,21 +153,15 @@ class XlsxScenarioTests(unittest.TestCase):
     def test_scenarios_are_declarative_and_discoverable(self):
         self.assertIn("xlsx_creation", available_scenarios())
         self.assertIn("xlsx_editing", available_scenarios())
-        expected = {"xlsx_creation": [8, 8], "xlsx_editing": [8, 7]}
-        for scenario, functional_counts in expected.items():
+        expected = {"xlsx_creation": [12, 12], "xlsx_editing": [9, 7]}
+        for scenario, counts in expected.items():
             cases = load_test_cases(scenario=scenario)
             checklists = [build_check_list(case) for case in cases]
-            self.assertEqual([len(checks) for checks in checklists], [count + 10 for count in functional_counts])
+            self.assertEqual([len(checks) for checks in checklists], counts)
             for case, checks in zip(cases, checklists):
-                functions = [check for check in checks if check.kind == "function"]
-                llm_checks = [check for check in checks if check.kind == "llm"]
-                self.assertEqual(len(functions), len(checks) - 10)
-                self.assertEqual(len(llm_checks), 10)
-                for check in functions:
+                self.assertTrue(all(check.kind == "function" for check in checks))
+                for check in checks:
                     self.assertTrue(callable(_load_handler(check.handler)))
-                for check in llm_checks:
-                    self.assertEqual(check.input, "rendered_photos")
-                    self.assertEqual(check.metric, "M-05 / Читаемость и оформление")
                 self.assertTrue((Path(case.case_dir) / case.attachments[0].path).is_file())
 
     def test_functional_only_checklists_skip_judge_import(self):
@@ -204,6 +200,10 @@ class XlsxReferenceTests(unittest.TestCase):
                 for handler in (
                     "xlsx/raw_structure/summary_structure",
                     "xlsx/raw_structure/summary_formulas",
+                    "xlsx/raw_structure/summary_alignment",
+                    "xlsx/raw_structure/summary_number_formats",
+                    "xlsx/raw_structure/summary_compactness",
+                    "xlsx/raw_structure/summary_emphasis",
                     "xlsx/raw_structure/no_formula_errors",
                 ):
                     self.assertTrue(evaluate(handler, US01_SOURCE, FIXTURES / filename, options).success)
@@ -219,6 +219,102 @@ class XlsxReferenceTests(unittest.TestCase):
                     FIXTURES / filename,
                     {"source_sheet": "Реестр", "column": "Экономия, мин", "expected_count": 480},
                 ).success)
+
+    def test_agent_us01_01_has_precise_independent_verdicts(self):
+        path = FIXTURES / "agent_US01-01.xlsx"
+        hints = {
+            "summary": {
+                "sheet": "Сводка",
+                "header_row": 6,
+                "group_column": 1,
+                "count_column": 2,
+                "requests_column": 3,
+                "successful_column": 4,
+                "total_row": 12,
+            }
+        }
+        self.assertTrue(evaluate(
+            "xlsx/raw_structure/source_data_preserved",
+            US01_SOURCE,
+            path,
+            {"source_sheet": "Реестр", "expected_rows": 480},
+        ).success)
+        self.assertTrue(evaluate(
+            "xlsx/raw_structure/source_formulas_preserved",
+            US01_SOURCE,
+            path,
+            {"source_sheet": "Реестр", "column": "Экономия, мин", "expected_count": 480},
+        ).success)
+        for handler in (
+            "summary_formulas",
+            "summary_alignment",
+            "summary_number_formats",
+            "summary_compactness",
+            "summary_emphasis",
+        ):
+            result = evaluate(
+                "xlsx/raw_structure/" + handler,
+                US01_SOURCE,
+                path,
+                summary_options("Подразделение"),
+                hints,
+            )
+            self.assertTrue(result.success, result.reason)
+        result = evaluate(
+            "xlsx/raw_structure/summary_structure",
+            US01_SOURCE,
+            path,
+            summary_options("Подразделение"),
+            hints,
+        )
+        self.assertFalse(result.success)
+        self.assertIn("Риски", result.reason)
+
+    def test_agent_us01_02_reports_80_rows_but_valid_summary_formulas(self):
+        path = FIXTURES / "agent_US01-02.xlsx"
+        data = evaluate(
+            "xlsx/raw_structure/source_data_preserved",
+            US01_SOURCE,
+            path,
+            {"source_sheet": "Реестр", "expected_rows": 480},
+        )
+        self.assertFalse(data.success)
+        self.assertIn("480", data.reason)
+        self.assertIn("80", data.reason)
+        formulas = evaluate(
+            "xlsx/raw_structure/source_formulas_preserved",
+            US01_SOURCE,
+            path,
+            {"source_sheet": "Реестр", "column": "Экономия, мин", "expected_count": 480},
+        )
+        self.assertFalse(formulas.success)
+        hints = {
+            "summary": {
+                "sheet": "Сводка",
+                "header_row": 4,
+                "group_column": 1,
+                "count_column": 2,
+                "requests_column": 3,
+                "successful_column": 4,
+                "total_row": 10,
+            }
+        }
+        for handler in (
+            "summary_structure",
+            "summary_formulas",
+            "summary_alignment",
+            "summary_number_formats",
+            "summary_compactness",
+            "summary_emphasis",
+        ):
+            result = evaluate(
+                "xlsx/raw_structure/" + handler,
+                US01_SOURCE,
+                path,
+                summary_options("Сценарий ИИ"),
+                hints,
+            )
+            self.assertTrue(result.success, result.reason)
 
     def test_editing_references_pass_preservation_checks(self):
         for filename, mode in (("US02-01.xlsx", "add_column"), ("US02-02.xlsx", "set_value")):
@@ -237,6 +333,18 @@ class XlsxReferenceTests(unittest.TestCase):
             US02_SOURCE,
             FIXTURES / "US02-01.xlsx",
             dict(edit_options("add_column"), percent_decimals=2),
+        )
+        self.assertTrue(result.success, result.reason)
+        result = evaluate(
+            "xlsx/raw_structure/new_column_style",
+            US02_SOURCE,
+            FIXTURES / "US02-01.xlsx",
+            {
+                "sheet": "План_факт",
+                "key_header": "Код",
+                "target_header": "Выполнение плана, %",
+                "reference_header": "Отклонение бюджета",
+            },
         )
         self.assertTrue(result.success, result.reason)
 

@@ -155,10 +155,24 @@ class ArtifactCollector:
                 paths.append(path)
         return paths
 
-    def _paths_for_spec(self, spec: ArtifactSpec, explicit: List[Path], fallback: List[Path]) -> List[Path]:
+    def _paths_for_spec(
+        self,
+        spec: ArtifactSpec,
+        explicit: List[Path],
+        fallback: List[Path],
+        allow_multiple: bool = False,
+    ) -> List[Path]:
         explicit_matches = [path for path in explicit if _matches(spec, path, self.work_dir)]
-        candidates = explicit_matches or fallback
-        return [path for path in candidates if _matches(spec, path, self.work_dir)]
+        if explicit_matches:
+            return [explicit_matches[-1]]
+        matches = [path for path in fallback if _matches(spec, path, self.work_dir)]
+        if len(matches) > 1 and not allow_multiple:
+            relative = [
+                str(path.relative_to(self.work_dir)) if path.is_relative_to(self.work_dir) else str(path)
+                for path in matches
+            ]
+            raise ValueError(f"Артефакт {spec.name!r} неоднозначен: {relative}")
+        return matches
 
     def _tool_calls_for_path(self, result, target: Optional[Path]) -> List[dict]:
         records: List[dict] = []
@@ -240,7 +254,7 @@ class ArtifactCollector:
         for specs, role in ((supporting_specs, "supporting"), (final_specs, "final")):
             for spec in specs:
                 spec_explicit = explicit if role == "final" else []
-                for path in self._paths_for_spec(spec, spec_explicit, fallback):
+                for path in self._paths_for_spec(spec, spec_explicit, fallback, allow_multiple=role != "final"):
                     key = str(path)
                     if owners.get(key, spec.name) != spec.name:
                         raise ValueError(

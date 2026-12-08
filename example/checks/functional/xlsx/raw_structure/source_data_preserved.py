@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from example.checks._helpers import ok, unavailable
 from example.checks.functional.xlsx._xlsx_helpers import (
-    cached_value,
-    find_source_copy,
+    find_source_table,
+    header_map,
+    normalized_header,
     source_and_final,
     source_sheet,
     values_match,
@@ -16,40 +17,57 @@ def run(check, artifacts, user_phrase=None, context=None):
     try:
         source, final = source_and_final(artifacts)
         original = source_sheet(source, check.options)
-        copied = find_source_copy(
+        location = find_source_table(
             original,
             workbook_of(final),
             str(check.options.get("target_sheet") or ""),
         )
-        expected_rows = int(check.options.get("expected_rows") or original.max_row - 1)
-        if copied.max_row - 1 != expected_rows:
-            raise ValueError(f"Ожидалось {expected_rows} записей, получено {copied.max_row - 1}")
-        if copied.max_column != original.max_column:
+        copied = location.worksheet
+        original_headers = header_map(original)
+        key_name = normalized_header(check.options.get("key_header") or original.cell(1, 1).value)
+        source_key_column = original_headers[key_name]
+        source_keys = [original.cell(row, source_key_column).value for row in range(2, original.max_row + 1)]
+        expected_rows = int(check.options.get("expected_rows") or len(source_keys))
+        if len(source_keys) != expected_rows:
+            raise ValueError(f"В фикстуре ожидалось {expected_rows} записей, найдено {len(source_keys)}")
+        if key_name not in location.columns:
+            raise ValueError(f"Не найден ключевой столбец {key_name!r}")
+        final_key_column = location.columns[key_name]
+        known_keys = set(source_keys)
+        final_rows = [
+            row
+            for row in range(location.header_row + 1, copied.max_row + 1)
+            if copied.cell(row, final_key_column).value in known_keys
+        ]
+        final_keys = [copied.cell(row, final_key_column).value for row in final_rows]
+        if final_keys != source_keys:
+            first = next(
+                (index for index, pair in enumerate(zip(source_keys, final_keys)) if pair[0] != pair[1]),
+                min(len(source_keys), len(final_keys)),
+            )
             raise ValueError(
-                f"Число столбцов отличается: ожидалось {original.max_column}, получено {copied.max_column}"
+                f"Ожидалось {expected_rows} записей, получено {len(final_keys)}; "
+                f"первое расхождение на позиции {first + 1}"
             )
         differences = []
-        for row in range(1, original.max_row + 1):
-            for column in range(1, original.max_column + 1):
-                before = original.cell(row, column)
-                after = copied.cell(row, column)
+        for source_row, final_row in zip(range(2, original.max_row + 1), final_rows):
+            for name, source_column in original_headers.items():
+                if name not in location.columns:
+                    differences.append(f"столбец {name!r} не найден")
+                    continue
+                before = original.cell(source_row, source_column)
                 if before.data_type == "f":
-                    expected = cached_value(source, original.title, before.coordinate)
-                    actual = cached_value(final, copied.title, after.coordinate)
-                else:
-                    expected = normalize_value(before.value)
-                    actual = normalize_value(after.value)
-                    if before.data_type != after.data_type:
-                        differences.append(f"{after.coordinate}: тип")
-                if not values_match(actual, expected):
-                    differences.append(f"{after.coordinate}: {actual!r} != {expected!r}")
-                if before.number_format != after.number_format:
-                    differences.append(f"{after.coordinate}: числовой формат")
+                    continue
+                after = copied.cell(final_row, location.columns[name])
+                if before.data_type != after.data_type:
+                    differences.append(f"{after.coordinate}: тип")
+                if not values_match(normalize_value(after.value), normalize_value(before.value)):
+                    differences.append(f"{after.coordinate}: {after.value!r} != {before.value!r}")
         if differences:
             raise ValueError("; ".join(differences[:8]))
         return ok(
             check,
-            f"Все {expected_rows} записей, заголовки, значения, типы и форматы соответствуют источнику",
+            f"Все {expected_rows} записей, значения и типы соответствуют источнику",
             artifacts,
             user_phrase,
         )

@@ -1,11 +1,10 @@
 id: US02-01
+skill: xlsx
 user_phrase: |-
   Добавь в файл на лист «План_факт» столбец «Выполнение плана, %»: факт / план. Заполни формулами все 180 записей. Существующие, в том числе скрытые, листы, данные и формулы не изменяй. Верни новую версию.
 metric_groups:
   - common/xlsx/sanity
-  - common/xlsx/readability
-  - common/xlsx/layout
-  - common/xlsx/style
+  - xlsx_editing/new_column_style
   - xlsx_editing/calculation_accuracy
   - xlsx_editing/preservation
 attachments:

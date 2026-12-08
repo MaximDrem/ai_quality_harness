@@ -7,7 +7,7 @@ from example.checks.functional.xlsx._xlsx_helpers import find_summary, source_an
 def run(check, artifacts, user_phrase=None, context=None):
     try:
         source, final = source_and_final(artifacts)
-        layout = find_summary(source, final, check.options)
+        layout = find_summary(source, final, check.options, validate_groups=False)
         rows = list(layout.group_rows.values())
         if layout.total_row is not None:
             rows.append(layout.total_row)

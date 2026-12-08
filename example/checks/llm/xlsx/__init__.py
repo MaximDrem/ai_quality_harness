@@ -1,4 +1,11 @@
-from .prompts import IMAGE_LABEL, SYSTEM_PROMPT, build_text_prompt, build_vision_prompt
-from .schema import JudgeResult
+from .prompts import SYSTEM_PROMPT, build_structure_prompt, build_text_prompt, build_vision_prompt
+from .schema import JudgeResult, LayoutResult
 
-__all__ = ["IMAGE_LABEL", "SYSTEM_PROMPT", "build_text_prompt", "build_vision_prompt", "JudgeResult"]
+__all__ = [
+    "SYSTEM_PROMPT",
+    "build_structure_prompt",
+    "build_text_prompt",
+    "build_vision_prompt",
+    "JudgeResult",
+    "LayoutResult",
+]

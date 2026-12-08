@@ -14,14 +14,30 @@ from example.models import Artifact
 from example.render import LIBREOFFICE
 
 
+class SummaryNotFoundError(ValueError):
+    pass
+
+
+@dataclass
+class TableLocation:
+    worksheet: Any
+    header_row: int
+    columns: dict[str, int]
+
+
 @dataclass
 class SummaryLayout:
     worksheet: Any
-    source_worksheet: Any
+    source_table: TableLocation
+    header_row: int
     group_column: int
     measure_columns: dict[str, int]
     group_rows: dict[Any, int]
     total_row: Optional[int]
+
+    @property
+    def source_worksheet(self):
+        return self.source_table.worksheet
 
 
 def is_xlsx(artifact: Artifact) -> bool:
@@ -87,18 +103,30 @@ def source_sheet(artifact: Artifact, options: dict):
     return workbook.worksheets[0]
 
 
-def find_source_copy(source_worksheet, final_workbook, target_sheet: str = ""):
-    if target_sheet:
-        return worksheet_by_name(final_workbook, target_sheet)
-    expected = [normalized_header(cell.value) for cell in source_worksheet[1] if cell.value is not None]
-    matches = []
-    for worksheet in final_workbook.worksheets:
-        actual = [normalized_header(cell.value) for cell in worksheet[1] if cell.value is not None]
-        if actual == expected:
-            matches.append(worksheet)
+def find_source_table(source_worksheet, final_workbook, target_sheet: str = "") -> TableLocation:
+    expected = header_map(source_worksheet)
+    explicit = worksheet_by_name(final_workbook, target_sheet)
+    exact = []
+    partial = []
+    for worksheet in ([explicit] if explicit is not None else final_workbook.worksheets):
+        for row in range(1, min(30, worksheet.max_row) + 1):
+            try:
+                actual = header_map(worksheet, row)
+            except ValueError:
+                continue
+            common = set(expected) & set(actual)
+            if len(common) == len(expected):
+                exact.append(TableLocation(worksheet, row, {name: actual[name] for name in expected}))
+            elif len(common) >= max(3, math.ceil(len(expected) * 0.75)):
+                partial.append(TableLocation(worksheet, row, {name: actual[name] for name in common}))
+    matches = exact or partial
     if len(matches) != 1:
         raise ValueError(f"Ожидался один лист с исходными заголовками, найдено: {len(matches)}")
     return matches[0]
+
+
+def find_source_copy(source_worksheet, final_workbook, target_sheet: str = ""):
+    return find_source_table(source_worksheet, final_workbook, target_sheet).worksheet
 
 
 def cached_value(artifact: Artifact, sheet: str, coordinate: str) -> Any:
@@ -142,56 +170,96 @@ def expected_summaries(source_worksheet, options: dict) -> dict[Any, dict[str, f
     return result
 
 
-def find_summary(source_artifact: Artifact, final_artifact: Artifact, options: dict) -> SummaryLayout:
-    source_workbook = workbook_of(source_artifact)
+def _hinted_summary(final_artifact: Artifact, final_workbook):
+    hint = getattr(final_artifact, "structure_hints", {}).get("summary")
+    if not hint:
+        return None
+    worksheet = worksheet_by_name(final_workbook, str(hint["sheet"]))
+    header_row = int(hint["header_row"])
+    if header_row < 1 or header_row > worksheet.max_row:
+        raise ValueError("LLM вернул некорректную строку заголовков сводки")
+    return (
+        worksheet,
+        header_row,
+        int(hint["group_column"]),
+        {name: int(hint[f"{name}_column"]) for name in ("count", "requests", "successful")},
+        hint,
+    )
+
+
+def find_summary(
+    source_artifact: Artifact,
+    final_artifact: Artifact,
+    options: dict,
+    validate_groups: bool = True,
+) -> SummaryLayout:
     final_workbook = workbook_of(final_artifact)
     source_worksheet = source_sheet(source_artifact, options)
-    final_source = find_source_copy(
+    final_source = find_source_table(
         source_worksheet,
         final_workbook,
         str(options.get("target_sheet") or ""),
     )
-    group_header = options["group_header"]
-    measure_headers = options["measure_headers"]
     candidates = []
     explicit = worksheet_by_name(final_workbook, str(options.get("summary_sheet") or ""))
     for worksheet in ([explicit] if explicit is not None else final_workbook.worksheets):
-        try:
-            group_column = resolve_header(worksheet, group_header)
-            measure_columns = {
-                name: resolve_header(worksheet, aliases)
-                for name, aliases in measure_headers.items()
-            }
-        except ValueError:
-            continue
-        candidates.append((worksheet, group_column, measure_columns))
+        for header_row in range(1, min(30, worksheet.max_row) + 1):
+            try:
+                group_column = resolve_header(worksheet, options["group_header"], header_row)
+                measure_columns = {
+                    name: resolve_header(worksheet, aliases, header_row)
+                    for name, aliases in options["measure_headers"].items()
+                }
+            except ValueError:
+                continue
+            candidates.append((worksheet, header_row, group_column, measure_columns, None))
+    if not candidates:
+        hinted = _hinted_summary(final_artifact, final_workbook)
+        if hinted is not None:
+            candidates.append(hinted)
+    if not candidates:
+        detail = getattr(final_artifact, "structure_hints", {}).get("summary_error")
+        suffix = f"; {detail}" if detail else ""
+        raise SummaryNotFoundError(f"Ожидался один лист сводки, найдено: 0{suffix}")
     if len(candidates) != 1:
         raise ValueError(f"Ожидался один лист сводки, найдено: {len(candidates)}")
-    worksheet, group_column, measure_columns = candidates[0]
+    worksheet, header_row, group_column, measure_columns, hint = candidates[0]
+    for column in [group_column, *measure_columns.values()]:
+        if column < 1 or column > worksheet.max_column or worksheet.cell(header_row, column).value is None:
+            raise ValueError("Координаты сводки не указывают на существующие заголовки")
     total_labels = {normalized_header(value) for value in options.get("total_labels", ["Итого"])}
     group_rows = {}
     total_row = None
-    for row in range(2, worksheet.max_row + 1):
+    previous_row = header_row
+    for row in range(header_row + 1, worksheet.max_row + 1):
         value = worksheet.cell(row, group_column).value
         if value is None or not str(value).strip():
+            if group_rows:
+                break
+            previous_row = row
             continue
+        if group_rows and row != previous_row + 1:
+            break
         if normalized_header(value) in total_labels:
-            if total_row is not None:
-                raise ValueError("В сводке несколько итоговых строк")
             total_row = row
-            continue
+            break
         if value in group_rows:
             raise ValueError(f"В сводке повторяется группа {value!r}")
         group_rows[value] = row
-    expected_groups = set(expected_summaries(source_worksheet, options))
-    actual_groups = set(group_rows)
-    if actual_groups != expected_groups:
-        missing = sorted(map(str, expected_groups - actual_groups))
-        extra = sorted(map(str, actual_groups - expected_groups))
-        raise ValueError(f"Группы сводки отличаются: отсутствуют={missing}, лишние={extra}")
+        previous_row = row
+    if validate_groups:
+        expected_groups = set(expected_summaries(source_worksheet, options))
+        actual_groups = set(group_rows)
+        if actual_groups != expected_groups:
+            missing = sorted(map(str, expected_groups - actual_groups))
+            extra = sorted(map(str, actual_groups - expected_groups))
+            raise ValueError(f"Группы сводки отличаются: отсутствуют={missing}, лишние={extra}")
+    if hint and hint.get("total_row") not in (None, 0) and int(hint["total_row"]) != total_row:
+        raise ValueError("LLM вернул некорректную итоговую строку")
     return SummaryLayout(
         worksheet=worksheet,
-        source_worksheet=final_source,
+        source_table=final_source,
+        header_row=header_row,
         group_column=group_column,
         measure_columns=measure_columns,
         group_rows=group_rows,

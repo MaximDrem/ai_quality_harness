@@ -120,6 +120,8 @@ def _sheet_settings(worksheet):
 
 
 def _compare_settings(before, after, label, added_column=None):
+    if before.sheet_state != after.sheet_state:
+        raise ValueError(f"{label}: sheet_state {before.sheet_state} -> {after.sheet_state}")
     if _sheet_settings(before) != _sheet_settings(after):
         raise ValueError(f"{label}: изменены настройки листа или печати")
     if added_column is None:

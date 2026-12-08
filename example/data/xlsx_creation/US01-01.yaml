@@ -1,11 +1,9 @@
 id: US01-01
+skill: xlsx
 user_phrase: |-
   Для руководителя операционного блока банка на основе вложенного реестра создай новый Excel-отчёт по подразделениям: количество записей, общее число запросов и успешных запросов. Исходные строки перенеси на отдельный лист, сохрани даты, коды и существующие формулы. Итоги сделай формулами.
 metric_groups:
   - common/xlsx/sanity
-  - common/xlsx/readability
-  - common/xlsx/layout
-  - common/xlsx/style
   - xlsx_creation/data_accuracy
   - xlsx_creation/calculation_accuracy
 attachments:
@@ -47,4 +45,32 @@ checks:
     handler: xlsx/raw_structure/summary_calculation
     artifacts: [source, workbook]
     text: Итоги соответствуют 480 строкам и пересчитываются
+    options: *summary_options
+  - kind: function
+    metric: M-05 / Читаемость и оформление
+    user_phrase: false
+    handler: xlsx/raw_structure/summary_alignment
+    artifacts: [source, workbook]
+    text: Выравнивание сводки логично и единообразно
+    options: *summary_options
+  - kind: function
+    metric: M-05 / Читаемость и оформление
+    user_phrase: false
+    handler: xlsx/raw_structure/summary_number_formats
+    artifacts: [source, workbook]
+    text: Показатели сводки имеют числовые форматы
+    options: *summary_options
+  - kind: function
+    metric: M-05 / Читаемость и оформление
+    user_phrase: false
+    handler: xlsx/raw_structure/summary_compactness
+    artifacts: [source, workbook]
+    text: Сводка не содержит разрывов между группами и итогом
+    options: *summary_options
+  - kind: function
+    metric: M-05 / Читаемость и оформление
+    user_phrase: false
+    handler: xlsx/raw_structure/summary_emphasis
+    artifacts: [source, workbook]
+    text: Заголовки и итог выделены
     options: *summary_options

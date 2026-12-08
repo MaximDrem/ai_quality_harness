@@ -1,11 +1,9 @@
 id: US02-02
+skill: xlsx
 user_phrase: |-
   Исправь только факт запросов для записи PF-001: вместо 96 должно быть 100. Связанные формулы должны пересчитаться. Остальные данные, формулы и скрытый лист не изменяй; исходник сохрани.
 metric_groups:
   - common/xlsx/sanity
-  - common/xlsx/readability
-  - common/xlsx/layout
-  - common/xlsx/style
   - xlsx_editing/calculation_accuracy
   - xlsx_editing/preservation
 attachments:

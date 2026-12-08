@@ -94,24 +94,24 @@ def _make_base_llm(max_tokens: int) -> ChatOpenAI:
 _base_llm = _make_base_llm(MAX_TOKENS)
 
 @functools.lru_cache(maxsize=None)
-def _structured_llm(scenario: str):
+def _structured_llm(scenario: str, schema_name: str = "JudgeResult"):
     profile = get_llm_profile(scenario)
     return _base_llm.with_structured_output(
-        profile.JudgeResult,
+        getattr(profile, schema_name),
         method="json_schema",
     )
 
 
-async def _ainvoke_judge(messages, scenario: str):
+async def _ainvoke_judge(messages, scenario: str, schema_name: str = "JudgeResult"):
     """Вызов судьи; при усечённом ответе повторяем с лимитом ×4."""
     try:
-        return await _structured_llm(scenario).ainvoke(messages)
+        return await _structured_llm(scenario, schema_name).ainvoke(messages)
     except Exception as e:
         if "length limit" not in str(e):
             raise
         profile = get_llm_profile(scenario)
         llm_retry = _make_base_llm(MAX_TOKENS * 4).with_structured_output(
-            profile.JudgeResult,
+            getattr(profile, schema_name),
             method="json_schema",
         )
         return await llm_retry.ainvoke(messages)
@@ -174,6 +174,23 @@ async def judge_text(
     )
 
 
+async def map_xlsx_layout(
+    structure_digest: str,
+    user_instruction: Optional[str],
+    options: dict,
+    scenario: str,
+):
+    if not structure_digest.strip():
+        raise ValueError("structure_digest cannot be empty")
+    profile = get_llm_profile(scenario)
+    prompt = profile.build_structure_prompt(structure_digest, user_instruction, options)
+    return await _ainvoke_judge(
+        [("system", profile.SYSTEM_PROMPT), ("human", prompt)],
+        scenario,
+        "LayoutResult",
+    )
+
+
 async def judge_images(
     image_paths: Sequence[str | Path],
     user_instruction: Optional[str],
@@ -181,13 +198,14 @@ async def judge_images(
     first_slide: int = 1,
     scenario: str = "presentation",
 ):
-    """Проверить картинки со сквозными подписями из профиля сценария."""
+    """Проверить картинки. first_slide — номер первого изображения (для
+    батчей, чтобы подписи «=== СЛАЙД N ===» были сквозными).
+    """
     if not image_paths:
         raise ValueError("image_paths cannot be empty")
 
     content: list[dict] = []
     profile = get_llm_profile(scenario)
-    image_label = getattr(profile, "IMAGE_LABEL", "СЛАЙД")
     prompt = profile.build_vision_prompt(
         user_instruction=user_instruction,
         check_instruction=check_instruction,
@@ -202,7 +220,7 @@ async def judge_images(
     )
 
     for i, image_path in enumerate(image_paths, start=first_slide):
-        content.append({"type": "text", "text": f"=== {image_label} {i} ==="})
+        content.append({"type": "text", "text": f"=== СЛАЙД {i} ==="})
         data_uri = image_to_data_uri(image_path)
         content.append(
             {
