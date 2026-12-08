@@ -14,11 +14,12 @@ def run(check, artifacts, user_phrase=None, context=None):
     try:
         _, final = source_and_final(artifacts)
         worksheet = worksheet_by_name(workbook_of(final), check.options["sheet"])
-        rows = unique_record_rows(worksheet, check.options.get("key_header", "Код"))
+        header_row = int(check.options.get("header_row") or 1)
+        rows = unique_record_rows(worksheet, check.options["key_header"], header_row)
         expected_records = check.options.get("expected_records")
         if expected_records is not None and len(rows) != int(expected_records):
             raise ValueError(f"Ожидалось {expected_records} записей, получено {len(rows)}")
-        column = resolve_header(worksheet, check.options["target_header"])
+        column = resolve_header(worksheet, check.options["target_header"], header_row)
         invalid = []
         for row in rows.values():
             cell = worksheet.cell(row, column)

@@ -1,0 +1,21 @@
+id: summary
+phase: universal
+checks:
+  - kind: function
+    metric: M-01А / Следование инструкции
+    user_phrase: false
+    handler: xlsx/raw_structure/summary_structure
+    artifacts: [source, workbook]
+    text: Сводка содержит все группы и запрошенные показатели
+  - kind: function
+    metric: M-03 / Точность расчётов
+    user_phrase: false
+    handler: xlsx/raw_structure/summary_formulas
+    artifacts: [source, workbook]
+    text: Все показатели сводки заданы формулами
+  - kind: function
+    metric: M-03 / Точность расчётов
+    user_phrase: false
+    handler: xlsx/raw_structure/summary_calculation
+    artifacts: [source, workbook]
+    text: Сводка соответствует источнику и пересчитывается

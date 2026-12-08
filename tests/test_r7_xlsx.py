@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from openpyxl import Workbook
+
+from example.render.xlsx import (
+    _active_workbook_xml,
+    _active_worksheet_xml,
+    _params_xml,
+    find_all_fonts,
+    render_xlsx,
+)
+from example.checks.functional.xlsx._xlsx_helpers import _libreoffice_path
+
+
+class R7XlsxTests(unittest.TestCase):
+    def test_params_xml_passes_original_paths_and_font_list(self):
+        xml = _params_xml(Path("/tmp/source.xlsx"), Path("/tmp/result.pdf"), Path("/tmp/AllFonts.js"))
+        self.assertIn("<m_sFileFrom>/tmp/source.xlsx</m_sFileFrom>", xml)
+        self.assertIn("<m_sFileTo>/tmp/result.pdf</m_sFileTo>", xml)
+        self.assertIn("<m_sAllFontsPath>/tmp/AllFonts.js</m_sAllFontsPath>", xml)
+
+    def test_active_tab_and_sheet_selection_are_updated(self):
+        workbook = '<workbook><bookViews><workbookView activeTab="0"/></bookViews><sheets/></workbook>'
+        self.assertIn('activeTab="2"', _active_workbook_xml(workbook.encode(), 2).decode())
+        worksheet = '<worksheet><sheetViews><sheetView tabSelected="0"/></sheetViews></worksheet>'
+        self.assertIn('tabSelected="1"', _active_worksheet_xml(worksheet.encode(), True).decode())
+        self.assertIn('tabSelected="0"', _active_worksheet_xml(worksheet.encode(), False).decode())
+
+    def test_empty_view_containers_are_reused(self):
+        workbook = '<workbook><bookViews/><sheets/></workbook>'
+        updated = _active_workbook_xml(workbook.encode(), 1).decode()
+        self.assertEqual(updated.count("<bookViews"), 1)
+        self.assertIn('activeTab="1"', updated)
+        worksheet = '<worksheet><sheetViews/><sheetData/></worksheet>'
+        updated = _active_worksheet_xml(worksheet.encode(), True).decode()
+        self.assertEqual(updated.count("<sheetViews"), 1)
+        self.assertIn('tabSelected="1"', updated)
+
+    def test_font_and_libreoffice_environment_overrides_have_priority(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fonts = Path(directory) / "AllFonts.js"
+            fonts.write_text("x" * 1025, encoding="utf-8")
+            with patch.dict(os.environ, {"R7_ALL_FONTS_JS": str(fonts)}):
+                self.assertEqual(find_all_fonts(), fonts)
+        with patch.dict(os.environ, {"LIBREOFFICE_PATH": "/tmp/custom-libreoffice"}):
+            self.assertEqual(_libreoffice_path(), "/tmp/custom-libreoffice")
+
+    def test_renderer_rejects_pdf_without_source_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.xlsx"
+            workbook = Workbook()
+            workbook.active["A1"] = "Код"
+            workbook.active["A2"] = "PF-001"
+            workbook.save(source)
+            workbook.close()
+            def fake_convert(_, target, _warnings):
+                Path(target).write_bytes(b"%PDF")
+                return Path(target)
+            with (
+                patch("example.render.xlsx.convert_xlsx", side_effect=fake_convert),
+                patch("example.render.xlsx.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="8", stderr="")),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "текстовых образцов"):
+                    render_xlsx(source, Path(directory) / "render")
+
+
+if __name__ == "__main__":
+    unittest.main()

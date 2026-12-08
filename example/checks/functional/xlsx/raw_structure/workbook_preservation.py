@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from copy import copy
 
 from openpyxl.formula.translate import Translator
@@ -100,6 +101,27 @@ def _defined_names(workbook):
     )
 
 
+def _images(worksheet):
+    return [
+        (hashlib.sha256(image._data()).hexdigest(), image.anchor)
+        for image in worksheet._images
+    ]
+
+
+def _conditional_formatting(worksheet):
+    return [(str(item.sqref), tuple(item.rules)) for item in worksheet.conditional_formatting]
+
+
+def _data_validations(worksheet):
+    if worksheet.data_validations is None:
+        return []
+    return list(worksheet.data_validations.dataValidation)
+
+
+def _workbook_settings(workbook):
+    return workbook.calculation, workbook.security, list(workbook.views)
+
+
 def _sheet_settings(worksheet):
     return (
         worksheet.sheet_state,
@@ -111,11 +133,15 @@ def _sheet_settings(worksheet):
         worksheet.page_margins,
         worksheet.page_setup,
         worksheet.print_options,
-        worksheet.sheet_view.showGridLines,
-        worksheet.sheet_view.zoomScale,
+        worksheet.sheet_properties,
+        worksheet.sheet_format,
+        worksheet.protection,
+        worksheet.sheet_view,
         _dimension_rows(worksheet),
-        len(worksheet._images),
-        len(worksheet._charts),
+        _images(worksheet),
+        list(worksheet._charts),
+        _conditional_formatting(worksheet),
+        _data_validations(worksheet),
     )
 
 
@@ -158,54 +184,73 @@ def _compare_whole_sheet(before, after):
                 raise ValueError(f"{before.title}!{source.coordinate}: {differences}")
 
 
-def _allowed_change(options):
-    return options.get("record"), normalized_header(options.get("column"))
+def _allowed_changes(options, before, source_header_row):
+    changes = options.get("changes")
+    if changes is None and options.get("mode") in ("set_value", "set_values"):
+        changes = [{
+            "record": options.get("record"),
+            "column": options.get("column"),
+            "value": options.get("value"),
+        }]
+    allowed = set()
+    for change in changes or []:
+        column = resolve_header(before, change["column"], source_header_row)
+        header = normalized_header(before.cell(source_header_row, column).value)
+        allowed.add((change["record"], header))
+    return allowed
 
 
 def _compare_edited_sheet(before, after, options):
-    source_headers = header_map(before)
-    final_headers = header_map(after)
+    source_header_row = int(options.get("source_header_row") or 1)
+    final_header_row = int(options.get("header_row") or source_header_row)
+    source_headers = header_map(before, source_header_row)
+    final_headers = header_map(after, final_header_row)
     mode = options.get("mode")
-    added = normalized_header(options.get("target_header")) if mode == "add_column" else None
-    added_column = resolve_header(after, options["target_header"]) if added else None
+    added_column = (
+        resolve_header(after, options["target_header"], final_header_row)
+        if mode == "add_column"
+        else None
+    )
+    added = (
+        normalized_header(after.cell(final_header_row, added_column).value)
+        if added_column is not None
+        else None
+    )
     _compare_settings(before, after, before.title, added_column=added_column)
     expected_final = set(source_headers) | ({added} if added else set())
     if set(final_headers) != expected_final:
         raise ValueError(f"{before.title}: набор заголовков отличается от разрешённого")
-    source_order = [name for name in source_headers]
+    source_order = list(source_headers)
     final_original_order = [name for name in final_headers if name != added]
     if final_original_order != source_order:
         raise ValueError(f"{before.title}: изменён порядок исходных столбцов")
-    source_rows = unique_record_rows(before, options.get("key_header", "Код"))
-    final_rows = unique_record_rows(after, options.get("key_header", "Код"))
+    source_rows = unique_record_rows(before, options["key_header"], source_header_row)
+    final_rows = unique_record_rows(after, options["key_header"], final_header_row)
     if list(source_rows) != list(final_rows):
         raise ValueError(f"{before.title}: изменён набор или порядок записей")
-    allowed_record, allowed_column = _allowed_change(options)
-    for name, source_column in source_headers.items():
-        final_column = final_headers[name]
-        differences = _compare_cell(
-            before.cell(1, source_column),
-            after.cell(1, final_column),
-        )
-        if differences:
-            raise ValueError(f"{before.title}!{before.cell(1, source_column).coordinate}: {differences}")
-        for key, source_row in source_rows.items():
-            final_row = final_rows[key]
-            allow_value = mode == "set_value" and key == allowed_record and name == allowed_column
+    allowed = _allowed_changes(options, before, source_header_row)
+    key_column = resolve_header(before, options["key_header"], source_header_row)
+    row_shift = final_header_row - source_header_row
+    for source_row in range(1, before.max_row + 1):
+        key = before.cell(source_row, key_column).value
+        for source_column in range(1, before.max_column + 1):
+            header = normalized_header(before.cell(source_header_row, source_column).value)
+            final_column = final_headers.get(header, source_column)
             source = before.cell(source_row, source_column)
-            final = after.cell(final_row, final_column)
+            final = after.cell(source_row + row_shift, final_column)
+            allow_value = (key, header) in allowed
             differences = _compare_cell(source, final, allow_value=allow_value)
             if differences:
                 raise ValueError(f"{before.title}!{source.coordinate}: {differences}")
-    expected_rows = before.max_row
+    expected_rows = before.max_row + row_shift
     expected_columns = before.max_column + (1 if added else 0)
     if after.max_row != expected_rows or after.max_column != expected_columns:
         raise ValueError(f"{before.title}: обнаружены незапрошенные строки или столбцы")
     source_dimensions = _dimension_columns(before)
     final_dimensions = _dimension_columns(after)
     for name, signature in source_dimensions.items():
-        index = before[name + "1"].column
-        header = normalized_header(before.cell(1, index).value)
+        index = before[f"{name}{source_header_row}"].column
+        header = normalized_header(before.cell(source_header_row, index).value)
         final_index = final_headers.get(header, index)
         final_name = get_column_letter(final_index)
         if final_dimensions.get(final_name) != signature:
@@ -221,6 +266,8 @@ def run(check, artifacts, user_phrase=None, context=None):
             raise ValueError("Названия, число или порядок листов изменились")
         if _defined_names(original) != _defined_names(result):
             raise ValueError("Именованные диапазоны изменились")
+        if _workbook_settings(original) != _workbook_settings(result):
+            raise ValueError("Настройки расчёта, безопасности или представления книги изменились")
         edited_name = check.options["sheet"]
         worksheet_by_name(original, edited_name)
         worksheet_by_name(result, edited_name)

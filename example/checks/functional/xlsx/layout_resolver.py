@@ -33,8 +33,6 @@ def structure_digest(workbook) -> str:
 
 
 async def prepare_xlsx_layouts(case, context) -> None:
-    if case.scenario not in ("xlsx_creation", "xlsx_editing"):
-        return
     check = next(
         (item for item in case.check_list if item.handler and item.handler.endswith("/summary_structure")),
         None,

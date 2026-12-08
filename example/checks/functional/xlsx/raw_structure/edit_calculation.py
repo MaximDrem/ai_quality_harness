@@ -3,8 +3,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from openpyxl import load_workbook
-
+from example.checks.processors._xlsx_io import load_xlsx
 from example.checks._helpers import ok, unavailable
 from example.checks.functional.xlsx._xlsx_helpers import (
     cached_value,
@@ -48,24 +47,31 @@ def _check_percentage(values, sheet, rows, columns):
 
 def _percentage(artifact, options, directory):
     worksheet = worksheet_by_name(workbook_of(artifact), options["sheet"])
-    rows = unique_record_rows(worksheet, options.get("key_header", "Код"))
+    header_row = int(options.get("header_row") or 1)
+    rows = unique_record_rows(worksheet, options["key_header"], header_row)
     expected_records = options.get("expected_records")
     if expected_records is not None and len(rows) != int(expected_records):
         raise ValueError(f"Ожидалось {expected_records} записей, получено {len(rows)}")
     columns = {
-        "plan": resolve_header(worksheet, options["plan_header"]),
-        "fact": resolve_header(worksheet, options["fact_header"]),
-        "target": resolve_header(worksheet, options["target_header"]),
+        "plan": resolve_header(worksheet, options["plan_header"], header_row),
+        "fact": resolve_header(worksheet, options["fact_header"], header_row),
+        "target": resolve_header(worksheet, options["target_header"], header_row),
     }
     if options.get("deviation_header"):
-        columns["deviation"] = resolve_header(worksheet, options["deviation_header"])
-    raw_values = load_workbook(artifact.path, data_only=True)
+        columns["deviation"] = resolve_header(worksheet, options["deviation_header"], header_row)
+    baseline = copy_for_mutation(artifact.path, Path(directory) / "baseline_input")
+    baseline_path = recalculate_file(baseline, Path(directory) / "baseline_recalc")
+    formulas, values = load_pair(baseline_path)
     try:
-        _check_percentage(raw_values, worksheet.title, rows, columns)
+        _check_percentage(values, worksheet.title, rows, columns)
+        for row in rows.values():
+            for name in ("target", "deviation"):
+                if name in columns and formulas[worksheet.title].cell(row, columns[name]).data_type != "f":
+                    raise ValueError(f"{formulas[worksheet.title].cell(row, columns[name]).coordinate}: формула потеряна")
     finally:
-        raw_values.close()
+        close_pair(formulas, values)
     mutation = copy_for_mutation(artifact.path, directory)
-    changed = load_workbook(mutation, data_only=False)
+    changed = load_xlsx(mutation, data_only=False)
     changed_sheet = changed[worksheet.title]
     for row in rows.values():
         for name in ("plan", "fact"):
@@ -88,15 +94,16 @@ def _percentage(artifact, options, directory):
 
 def _linked_deviation(artifact, options, directory):
     worksheet = worksheet_by_name(workbook_of(artifact), options["sheet"])
-    rows = unique_record_rows(worksheet, options.get("key_header", "Код"))
+    header_row = int(options.get("header_row") or 1)
+    rows = unique_record_rows(worksheet, options["key_header"], header_row)
     key = options["record"]
     if key not in rows:
         raise ValueError(f"Запись {key!r} не найдена")
     row = rows[key]
     columns = {
-        "plan": resolve_header(worksheet, options["plan_header"]),
-        "fact": resolve_header(worksheet, options["fact_header"]),
-        "deviation": resolve_header(worksheet, options["deviation_header"]),
+        "plan": resolve_header(worksheet, options["plan_header"], header_row),
+        "fact": resolve_header(worksheet, options["fact_header"], header_row),
+        "deviation": resolve_header(worksheet, options["deviation_header"], header_row),
     }
     plan = _number(worksheet.cell(row, columns["plan"]))
     fact = _number(worksheet.cell(row, columns["fact"]))
@@ -108,7 +115,7 @@ def _linked_deviation(artifact, options, directory):
     if worksheet.cell(row, columns["deviation"]).data_type != "f":
         raise ValueError(f"{coordinate}: отклонение должно остаться формулой")
     mutation = copy_for_mutation(artifact.path, directory)
-    changed = load_workbook(mutation, data_only=False)
+    changed = load_xlsx(mutation, data_only=False)
     changed_sheet = changed[worksheet.title]
     fact_cell = changed_sheet.cell(row, columns["fact"])
     fact_cell.value = _number(fact_cell) + 1
@@ -122,9 +129,9 @@ def _linked_deviation(artifact, options, directory):
         if formulas[worksheet.title].cell(row, columns["deviation"]).data_type != "f":
             raise ValueError(f"{coordinate}: формула потеряна после пересчёта")
         if options.get("budget_deviation_header"):
-            budget_column = resolve_header(worksheet, options["budget_header"])
-            expense_column = resolve_header(worksheet, options["expense_header"])
-            deviation_column = resolve_header(worksheet, options["budget_deviation_header"])
+            budget_column = resolve_header(worksheet, options["budget_header"], header_row)
+            expense_column = resolve_header(worksheet, options["expense_header"], header_row)
+            deviation_column = resolve_header(worksheet, options["budget_deviation_header"], header_row)
             expected = _number(worksheet.cell(row, expense_column)) - _number(worksheet.cell(row, budget_column))
             coordinate = worksheet.cell(row, deviation_column).coordinate
             _assert_cached(cached_value(artifact, worksheet.title, coordinate), expected, coordinate)

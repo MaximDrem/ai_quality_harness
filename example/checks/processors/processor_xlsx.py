@@ -4,11 +4,12 @@ import json
 import math
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from pathlib import Path
 from typing import Any, Dict
 
-from openpyxl import load_workbook
 from openpyxl.workbook import Workbook
 
+from ._xlsx_io import load_xlsx
 from ._office import OfficeProcessor
 from ._office_xml import value_text
 
@@ -32,8 +33,17 @@ def normalize_value(value: Any) -> Any:
 class Processor(OfficeProcessor):
     extensions = {".xlsx"}
 
+    def build_rendered_photos(self, artifact) -> list[str]:
+        from example.render.xlsx import render_xlsx
+
+        output_dir = Path(artifact.render_dir) if artifact.render_dir else Path(artifact.path).parent / "render_artifact"
+        result = render_xlsx(artifact.path, output_dir)
+        artifact.render_backend = "r7"
+        artifact.render_warnings = list(result.get("warnings", []))
+        return list(result.get("photos_path", [])) if result.get("correct") else []
+
     def build_text(self, artifact) -> str:
-        workbook = load_workbook(artifact.path, data_only=True)
+        workbook = load_xlsx(artifact.path, data_only=True)
         try:
             lines = []
             for worksheet in workbook.worksheets:
@@ -47,9 +57,9 @@ class Processor(OfficeProcessor):
             workbook.close()
 
     def build_raw_structure(self, artifact) -> XlsxStructure:
-        workbook = load_workbook(artifact.path, data_only=False)
+        workbook = load_xlsx(artifact.path, data_only=False)
         try:
-            cached = load_workbook(artifact.path, data_only=True)
+            cached = load_xlsx(artifact.path, data_only=True)
         except Exception:
             workbook.close()
             raise

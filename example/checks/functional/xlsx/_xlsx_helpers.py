@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
 
-from openpyxl import load_workbook
-
+from example.checks.processors._xlsx_io import load_xlsx
 from example.models import Artifact
 from example.render import LIBREOFFICE
 
@@ -26,10 +26,20 @@ class TableLocation:
 
 
 @dataclass
+class TableRegion:
+    worksheet: Any
+    header_row: int
+    columns: list[int]
+    body_rows: list[int]
+    total_row: Optional[int]
+
+
+@dataclass
 class SummaryLayout:
     worksheet: Any
     source_table: TableLocation
     header_row: int
+    group_header: str
     group_column: int
     measure_columns: dict[str, int]
     group_rows: dict[Any, int]
@@ -103,8 +113,13 @@ def source_sheet(artifact: Artifact, options: dict):
     return workbook.worksheets[0]
 
 
-def find_source_table(source_worksheet, final_workbook, target_sheet: str = "") -> TableLocation:
-    expected = header_map(source_worksheet)
+def find_source_table(
+    source_worksheet,
+    final_workbook,
+    target_sheet: str = "",
+    source_header_row: int = 1,
+) -> TableLocation:
+    expected = header_map(source_worksheet, source_header_row)
     explicit = worksheet_by_name(final_workbook, target_sheet)
     exact = []
     partial = []
@@ -125,8 +140,8 @@ def find_source_table(source_worksheet, final_workbook, target_sheet: str = "") 
     return matches[0]
 
 
-def find_source_copy(source_worksheet, final_workbook, target_sheet: str = ""):
-    return find_source_table(source_worksheet, final_workbook, target_sheet).worksheet
+def find_source_copy(source_worksheet, final_workbook, target_sheet: str = "", source_header_row: int = 1):
+    return find_source_table(source_worksheet, final_workbook, target_sheet, source_header_row).worksheet
 
 
 def cached_value(artifact: Artifact, sheet: str, coordinate: str) -> Any:
@@ -134,6 +149,54 @@ def cached_value(artifact: Artifact, sheet: str, coordinate: str) -> Any:
     if hasattr(raw, "cached_values"):
         return raw.cached_values.get(sheet, {}).get(coordinate)
     return workbook_of(artifact)[sheet][coordinate].value
+
+
+def table_regions(artifact: Artifact, total_labels: Optional[Iterable[str]] = None) -> list[TableRegion]:
+    regions = []
+    labels = {normalized_header(value) for value in (total_labels or ("Итого", "Итог", "Итоги", "Всего"))}
+    for worksheet in workbook_of(artifact).worksheets:
+        if worksheet.sheet_state != "visible":
+            continue
+        row = 1
+        while row <= min(50, worksheet.max_row):
+            header_cells = [cell for cell in worksheet[row] if cell.value is not None]
+            columns = [cell.column for cell in header_cells]
+            if (
+                len(columns) < 2
+                or any(not isinstance(cell.value, str) for cell in header_cells)
+                or columns != list(range(columns[0], columns[-1] + 1))
+            ):
+                row += 1
+                continue
+            body = []
+            total = None
+            cursor = row + 1
+            while cursor <= worksheet.max_row:
+                if any(worksheet.cell(cursor, column).value is not None for column in columns):
+                    first_value = worksheet.cell(cursor, columns[0]).value
+                    if body and normalized_header(first_value) in labels:
+                        total = cursor
+                        break
+                    body.append(cursor)
+                    cursor += 1
+                    continue
+                next_row = None
+                for candidate in range(cursor + 1, worksheet.max_row + 1):
+                    if any(worksheet.cell(candidate, column).value is not None for column in columns):
+                        next_row = candidate
+                        break
+                if next_row is not None and body:
+                    first_value = worksheet.cell(next_row, columns[0]).value
+                    if normalized_header(first_value) in labels:
+                        total = next_row
+                break
+            if len(body) >= 2:
+                regions.append(TableRegion(worksheet, row, columns, body, total))
+                last_row = max([*body, total or 0])
+                row = max(row + 1, last_row + 1)
+            else:
+                row += 1
+    return regions
 
 
 def values_match(actual: Any, expected: Any, tolerance: float = 1e-9) -> bool:
@@ -147,14 +210,15 @@ def values_match(actual: Any, expected: Any, tolerance: float = 1e-9) -> bool:
 
 
 def expected_summaries(source_worksheet, options: dict) -> dict[Any, dict[str, float]]:
-    group_column = resolve_header(source_worksheet, options["group_header"])
+    header_row = int(options.get("source_header_row") or 1)
+    group_column = resolve_header(source_worksheet, options["group_header"], header_row)
     source_measures = options.get("source_measures") or {}
     measure_columns = {
-        name: resolve_header(source_worksheet, header)
+        name: resolve_header(source_worksheet, header, header_row)
         for name, header in source_measures.items()
     }
     result = {}
-    for row in range(2, source_worksheet.max_row + 1):
+    for row in range(header_row + 1, source_worksheet.max_row + 1):
         group = source_worksheet.cell(row, group_column).value
         if group is None or not str(group).strip():
             continue
@@ -195,10 +259,14 @@ def find_summary(
 ) -> SummaryLayout:
     final_workbook = workbook_of(final_artifact)
     source_worksheet = source_sheet(source_artifact, options)
+    source_header_row = int(options.get("source_header_row") or 1)
+    source_group_column = resolve_header(source_worksheet, options["group_header"], source_header_row)
+    group_header = normalized_header(source_worksheet.cell(source_header_row, source_group_column).value)
     final_source = find_source_table(
         source_worksheet,
         final_workbook,
         str(options.get("target_sheet") or ""),
+        source_header_row,
     )
     candidates = []
     explicit = worksheet_by_name(final_workbook, str(options.get("summary_sheet") or ""))
@@ -230,23 +298,22 @@ def find_summary(
     total_labels = {normalized_header(value) for value in options.get("total_labels", ["Итого"])}
     group_rows = {}
     total_row = None
-    previous_row = header_row
+    separated = False
     for row in range(header_row + 1, worksheet.max_row + 1):
-        value = worksheet.cell(row, group_column).value
+        cell = worksheet.cell(row, group_column)
+        value = cached_value(final_artifact, worksheet.title, cell.coordinate) if cell.data_type == "f" else cell.value
         if value is None or not str(value).strip():
             if group_rows:
-                break
-            previous_row = row
+                separated = True
             continue
-        if group_rows and row != previous_row + 1:
-            break
         if normalized_header(value) in total_labels:
             total_row = row
+            break
+        if separated:
             break
         if value in group_rows:
             raise ValueError(f"В сводке повторяется группа {value!r}")
         group_rows[value] = row
-        previous_row = row
     if validate_groups:
         expected_groups = set(expected_summaries(source_worksheet, options))
         actual_groups = set(group_rows)
@@ -260,6 +327,7 @@ def find_summary(
         worksheet=worksheet,
         source_table=final_source,
         header_row=header_row,
+        group_header=group_header,
         group_column=group_column,
         measure_columns=measure_columns,
         group_rows=group_rows,
@@ -275,18 +343,27 @@ def file_sha256(path: str | Path) -> str:
     return digest.hexdigest()
 
 
+def _libreoffice_path() -> str:
+    return (
+        os.environ.get("LIBREOFFICE_PATH")
+        or os.environ.get("LIBREOFFICE")
+        or shutil.which("libreoffice")
+        or LIBREOFFICE
+    )
+
+
 def recalculate_file(path: str | Path, work_dir: str | Path) -> Path:
     source = Path(path)
-    root = Path(work_dir)
-    output_dir = root / "recalculated"
-    profile_dir = root / "lo-profile"
+    output_dir = Path(work_dir) / "recalculated"
+    profile_dir = Path(work_dir) / "lo-profile"
     output_dir.mkdir(parents=True, exist_ok=True)
     profile_dir.mkdir(parents=True, exist_ok=True)
-    if not Path(LIBREOFFICE).is_file():
-        raise RuntimeError(f"LibreOffice не найден: {LIBREOFFICE}")
+    libreoffice = _libreoffice_path()
+    if not Path(libreoffice).is_file():
+        raise RuntimeError(f"LibreOffice не найден: {libreoffice}")
     result = subprocess.run(
         [
-            LIBREOFFICE,
+            libreoffice,
             "--headless",
             f"-env:UserInstallation={profile_dir.resolve().as_uri()}",
             "--convert-to",
@@ -310,14 +387,19 @@ def recalculate_file(path: str | Path, work_dir: str | Path) -> Path:
 
 def copy_for_mutation(path: str | Path, directory: str | Path) -> Path:
     target = Path(directory) / "mutation.xlsx"
-    shutil.copy2(path, target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    workbook = load_xlsx(path, data_only=False)
+    try:
+        workbook.save(target)
+    finally:
+        workbook.close()
     return target
 
 
 def load_pair(path: str | Path):
-    formulas = load_workbook(path, data_only=False)
+    formulas = load_xlsx(path, data_only=False)
     try:
-        values = load_workbook(path, data_only=True)
+        values = load_xlsx(path, data_only=True)
     except Exception:
         formulas.close()
         raise
@@ -347,10 +429,10 @@ def formula_error_values(workbook, cached_values: dict[str, dict[str, Any]]) -> 
     return errors
 
 
-def unique_record_rows(worksheet, key_header: str) -> dict[Any, int]:
-    key_column = resolve_header(worksheet, key_header)
+def unique_record_rows(worksheet, key_header: Any, header_row: int = 1) -> dict[Any, int]:
+    key_column = resolve_header(worksheet, key_header, header_row)
     result = {}
-    for row in range(2, worksheet.max_row + 1):
+    for row in range(header_row + 1, worksheet.max_row + 1):
         key = worksheet.cell(row, key_column).value
         if key is None or not str(key).strip():
             continue

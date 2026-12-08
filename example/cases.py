@@ -82,6 +82,16 @@ def _as_str_list(value: Any) -> List[str]:
     return [str(item).strip() for item in value if str(item).strip()]
 
 
+def _as_group_list(value: Any) -> List[Any]:
+    if value is None:
+        return []
+    if isinstance(value, (str, dict)):
+        return [value]
+    if not isinstance(value, list):
+        raise ValueError("metric_groups должен быть списком")
+    return value
+
+
 def _as_weight(value: Any, source: str) -> Optional[float]:
     if value is None:
         return None
@@ -198,7 +208,7 @@ def load_test_cases(
                 check_list=checks,
                 scenario=scenario_name,
                 case_dir=str(directory),
-                metric_groups=_as_str_list(raw.get("metric_groups") or raw.get("metrics")),
+                metric_groups=_as_group_list(raw.get("metric_groups") or raw.get("metrics")),
                 attachments=attachments,
                 artifacts=artifacts,
                 processor=str(raw.get("processor") or "").strip(),
@@ -275,8 +285,21 @@ def build_check_list(
 ) -> List[Check]:
     common: List[Check] = []
     universal: List[Check] = []
-    for name in case.metric_groups:
+    for reference in case.metric_groups:
+        if isinstance(reference, dict):
+            name = reference.get("id") or reference.get("group")
+            overrides = reference.get("options") or {}
+            if not isinstance(overrides, dict):
+                raise ValueError(f"Кейс {case.id}: options группы {name!r} должен быть объектом")
+        else:
+            name = reference
+            overrides = {}
         phase, checks = _load_metric_group(case, name)
+        if overrides:
+            checks = [
+                replace(check, options={**check.options, **overrides})
+                for check in checks
+            ]
         target = common if phase == "common" else universal
         target.extend(checks)
     metric_weights: Dict[str, float] = {}

@@ -1,0 +1,8 @@
+id: content
+phase: common
+checks:
+  - kind: function
+    metric: M-01А / Следование инструкции
+    user_phrase: false
+    handler: xlsx/raw_structure/visible_data_present
+    text: Книга содержит видимые непустые данные

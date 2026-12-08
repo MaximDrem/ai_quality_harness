@@ -7,3 +7,9 @@ checks:
     handler: xlsx/raw_structure/source_unmodified
     artifacts: [source, workbook]
     text: Исходный файл не перезаписан
+  - kind: function
+    metric: M-04 / Сохранность при редактировании
+    user_phrase: false
+    handler: xlsx/raw_structure/workbook_preservation
+    artifacts: [source, workbook]
+    text: Вне разрешённой области книга сохранена

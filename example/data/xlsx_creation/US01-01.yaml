@@ -2,10 +2,33 @@ id: US01-01
 skill: xlsx
 user_phrase: |-
   Для руководителя операционного блока банка на основе вложенного реестра создай новый Excel-отчёт по подразделениям: количество записей, общее число запросов и успешных запросов. Исходные строки перенеси на отдельный лист, сохрани даты, коды и существующие формулы. Итоги сделай формулами.
+parameters: &summary_options
+  source_sheet: Реестр
+  source_header_row: 1
+  group_header: Подразделение
+  measure_headers:
+    count: [Количество записей]
+    requests: [Запросы, Общее число запросов]
+    successful: [Успешные, Успешные запросы, Общее число успешных запросов]
+  source_measures:
+    requests: Запросы
+    successful: Успешные
+  total_labels: [Итого]
 metric_groups:
   - common/xlsx/sanity
-  - xlsx_creation/data_accuracy
-  - xlsx_creation/calculation_accuracy
+  - common/xlsx/content
+  - id: xlsx_creation/source_transfer
+    options:
+      source_sheet: Реестр
+      source_header_row: 1
+      expected_rows: 480
+      expected_count: 480
+  - common/xlsx/calculation_health
+  - common/xlsx/readability
+  - common/xlsx/layout
+  - common/xlsx/style
+  - id: xlsx_creation/summary
+    options: *summary_options
 attachments:
   - name: source
     path: assets/US01.xlsx
@@ -14,63 +37,3 @@ artifacts:
     type: .xlsx
     is_final_result: true
     required: true
-checks:
-  - kind: function
-    metric: M-01А / Следование инструкции
-    user_phrase: false
-    handler: xlsx/raw_structure/summary_structure
-    artifacts: [source, workbook]
-    text: Сводка содержит 6 подразделений и все запрошенные показатели
-    options: &summary_options
-      source_sheet: Реестр
-      group_header: Подразделение
-      measure_headers:
-        count: [Количество записей]
-        requests: [Запросы, Общее число запросов]
-        successful: [Успешные, Успешные запросы, Общее число успешных запросов]
-      source_measures:
-        requests: Запросы
-        successful: Успешные
-      total_labels: [Итого]
-  - kind: function
-    metric: M-03 / Точность расчётов
-    user_phrase: false
-    handler: xlsx/raw_structure/summary_formulas
-    artifacts: [source, workbook]
-    text: Все итоги по подразделениям заданы формулами
-    options: *summary_options
-  - kind: function
-    metric: M-03 / Точность расчётов
-    user_phrase: false
-    handler: xlsx/raw_structure/summary_calculation
-    artifacts: [source, workbook]
-    text: Итоги соответствуют 480 строкам и пересчитываются
-    options: *summary_options
-  - kind: function
-    metric: M-05 / Читаемость и оформление
-    user_phrase: false
-    handler: xlsx/raw_structure/summary_alignment
-    artifacts: [source, workbook]
-    text: Выравнивание сводки логично и единообразно
-    options: *summary_options
-  - kind: function
-    metric: M-05 / Читаемость и оформление
-    user_phrase: false
-    handler: xlsx/raw_structure/summary_number_formats
-    artifacts: [source, workbook]
-    text: Показатели сводки имеют числовые форматы
-    options: *summary_options
-  - kind: function
-    metric: M-05 / Читаемость и оформление
-    user_phrase: false
-    handler: xlsx/raw_structure/summary_compactness
-    artifacts: [source, workbook]
-    text: Сводка не содержит разрывов между группами и итогом
-    options: *summary_options
-  - kind: function
-    metric: M-05 / Читаемость и оформление
-    user_phrase: false
-    handler: xlsx/raw_structure/summary_emphasis
-    artifacts: [source, workbook]
-    text: Заголовки и итог выделены
-    options: *summary_options

@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import shutil
 import tempfile
 from dataclasses import replace
 from pathlib import Path
 
-from openpyxl import load_workbook
-
+from example.checks.processors._xlsx_io import load_xlsx
 from example.checks._helpers import ok, unavailable
 from example.checks.functional.xlsx._xlsx_helpers import (
     close_pair,
@@ -14,9 +12,11 @@ from example.checks.functional.xlsx._xlsx_helpers import (
     expected_summaries,
     file_sha256,
     find_summary,
+    header_map,
     load_pair,
     normalized_header,
     recalculate_file,
+    resolve_header,
     source_and_final,
     source_sheet,
     values_match,
@@ -76,8 +76,7 @@ def run(check, artifacts, user_phrase=None, context=None):
         source_hash = file_sha256(source.path)
         final_hash = file_sha256(final.path)
         with tempfile.TemporaryDirectory(prefix="xlsx_summary_") as directory:
-            baseline = Path(directory) / "baseline.xlsx"
-            shutil.copy2(final.path, baseline)
+            baseline = copy_for_mutation(final.path, Path(directory) / "baseline_input")
             formulas, values, baseline_layout = _load_recalculated(
                 baseline,
                 layout,
@@ -90,18 +89,27 @@ def run(check, artifacts, user_phrase=None, context=None):
                 close_pair(formulas, values)
 
             mutation = copy_for_mutation(final.path, directory)
-            workbook = load_workbook(mutation, data_only=False)
+            workbook = load_xlsx(mutation, data_only=False)
             copied = workbook[layout.source_worksheet.title]
             source_table = layout.source_table
-            key_name = normalized_header(original.cell(1, 1).value)
-            group_name = normalized_header(check.options["group_header"])
+            source_header_row = int(check.options.get("source_header_row") or 1)
+            original_headers = header_map(original, source_header_row)
+            key_option = check.options.get("key_header") or original.cell(source_header_row, 1).value
+            source_key_column = resolve_header(original, key_option, source_header_row)
+            key_name = normalized_header(original.cell(source_header_row, source_key_column).value)
+            group_name = layout.group_header
             group_column = source_table.columns[group_name]
-            source_measure_columns = {
-                name: source_table.columns[normalized_header(header)]
-                for name, header in (check.options.get("source_measures") or {}).items()
-            }
+            source_measure_columns = {}
+            for name, header in (check.options.get("source_measures") or {}).items():
+                source_column = resolve_header(original, header, source_header_row)
+                actual_header = normalized_header(original.cell(source_header_row, source_column).value)
+                source_measure_columns[name] = source_table.columns[actual_header]
             key_column = source_table.columns[key_name]
-            known_keys = {original.cell(row, 1).value for row in range(2, original.max_row + 1)}
+            source_key_column = original_headers[key_name]
+            known_keys = {
+                original.cell(row, source_key_column).value
+                for row in range(source_header_row + 1, original.max_row + 1)
+            }
             rows = [
                 row
                 for row in range(source_table.header_row + 1, copied.max_row + 1)

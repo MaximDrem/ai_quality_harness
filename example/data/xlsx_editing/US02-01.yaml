@@ -2,11 +2,23 @@ id: US02-01
 skill: xlsx
 user_phrase: |-
   Добавь в файл на лист «План_факт» столбец «Выполнение плана, %»: факт / план. Заполни формулами все 180 записей. Существующие, в том числе скрытые, листы, данные и формулы не изменяй. Верни новую версию.
+parameters: &edit_options
+  mode: add_column
+  sheet: План_факт
+  key_header: Код
+  header_row: 1
+  source_header_row: 1
+  expected_records: 180
+  target_header: Выполнение плана, %
 metric_groups:
   - common/xlsx/sanity
-  - xlsx_editing/new_column_style
-  - xlsx_editing/calculation_accuracy
-  - xlsx_editing/preservation
+  - common/xlsx/content
+  - id: xlsx_editing/preservation
+    options: *edit_options
+  - common/xlsx/calculation_health
+  - common/xlsx/readability
+  - common/xlsx/layout
+  - common/xlsx/style
 attachments:
   - name: source
     path: assets/US02.xlsx
@@ -22,12 +34,7 @@ checks:
     handler: xlsx/raw_structure/requested_edit
     artifacts: [source, workbook]
     text: Новый процентный столбец заполнен для 180 записей
-    options: &edit_options
-      mode: add_column
-      sheet: План_факт
-      key_header: Код
-      expected_records: 180
-      target_header: Выполнение плана, %
+    options: *edit_options
   - kind: function
     metric: M-03 / Точность расчётов
     user_phrase: false
@@ -49,10 +56,3 @@ checks:
       plan_header: План, запросов
       fact_header: Факт, запросов
       deviation_header: Отклонение, шт.
-  - kind: function
-    metric: M-04 / Сохранность при редактировании
-    user_phrase: false
-    handler: xlsx/raw_structure/workbook_preservation
-    artifacts: [source, workbook]
-    text: Сохранены все исходные листы, данные, формулы и оформление
-    options: *edit_options

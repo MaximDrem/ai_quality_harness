@@ -42,6 +42,8 @@ class Artifact:
     raw_structure: Any = None
     serialized_raw_structure: str = ""
     rendered_photos: List[str] = field(default_factory=list)
+    render_backend: Optional[str] = None
+    render_warnings: List[str] = field(default_factory=list)
     tool_calls: List[Dict[str, Any]] = field(default_factory=list)
     results: List["CheckResult"] = field(default_factory=list)
     processing_errors: Dict[str, str] = field(default_factory=dict)
@@ -97,7 +99,7 @@ class TestCase:
     check_list: List["Check"] = field(default_factory=list)
     scenario: str = ""
     case_dir: str = ""
-    metric_groups: List[str] = field(default_factory=list)
+    metric_groups: List[Any] = field(default_factory=list)
     attachments: List[AttachmentSpec] = field(default_factory=list)
     artifacts: List[ArtifactSpec] = field(default_factory=list)
     processor: str = ""

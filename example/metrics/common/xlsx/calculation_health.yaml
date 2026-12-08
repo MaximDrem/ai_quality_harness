@@ -1,0 +1,8 @@
+id: calculation_health
+phase: universal
+checks:
+  - kind: function
+    metric: M-03 / Точность расчётов
+    user_phrase: false
+    handler: xlsx/raw_structure/calculation_health
+    text: Все формулы вычисляются без ошибок
