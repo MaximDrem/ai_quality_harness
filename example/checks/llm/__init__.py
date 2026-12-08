@@ -11,7 +11,13 @@ import functools
 import importlib
 import re
 
-_SCENARIO_ALIASES = {"": "presentation", "presentation": "presentation", "presentations": "presentation"}
+_SCENARIO_ALIASES = {
+    "": "presentation",
+    "presentation": "presentation",
+    "presentations": "presentation",
+    "xlsx_creation": "xlsx",
+    "xlsx_editing": "xlsx",
+}
 
 
 @functools.lru_cache(maxsize=None)

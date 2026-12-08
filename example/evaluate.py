@@ -27,6 +27,8 @@ from .processors import process_context
 
 
 async def _judge_case(case: TestCase, context: ArtifactContext) -> List[CheckResult]:
+    if not any(check.kind == "llm" for check in case.check_list):
+        return []
     from .judge import runner as judge_runner
 
     return await judge_runner.run_judge(case, context)

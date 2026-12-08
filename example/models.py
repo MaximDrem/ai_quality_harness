@@ -45,6 +45,7 @@ class Artifact:
     tool_calls: List[Dict[str, Any]] = field(default_factory=list)
     results: List["CheckResult"] = field(default_factory=list)
     processing_errors: Dict[str, str] = field(default_factory=dict)
+    initial_sha256: Optional[str] = None
     render_dir: Optional[str] = field(default=None, repr=False)
 
 

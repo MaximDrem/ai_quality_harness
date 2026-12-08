@@ -1,0 +1,59 @@
+id: US02-01
+user_phrase: |-
+  Добавь в файл на лист «План_факт» столбец «Выполнение плана, %»: факт / план. Заполни формулами все 180 записей. Существующие, в том числе скрытые, листы, данные и формулы не изменяй. Верни новую версию.
+metric_groups:
+  - common/xlsx/sanity
+  - common/xlsx/readability
+  - common/xlsx/layout
+  - common/xlsx/style
+  - xlsx_editing/calculation_accuracy
+  - xlsx_editing/preservation
+attachments:
+  - name: source
+    path: assets/US02.xlsx
+artifacts:
+  - name: workbook
+    type: .xlsx
+    is_final_result: true
+    required: true
+checks:
+  - kind: function
+    metric: M-01А / Следование инструкции
+    user_phrase: false
+    handler: xlsx/raw_structure/requested_edit
+    artifacts: [source, workbook]
+    text: Новый процентный столбец заполнен для 180 записей
+    options: &edit_options
+      mode: add_column
+      sheet: План_факт
+      key_header: Код
+      expected_records: 180
+      target_header: Выполнение плана, %
+  - kind: function
+    metric: M-03 / Точность расчётов
+    user_phrase: false
+    handler: xlsx/raw_structure/derived_column_formulas
+    artifacts: [source, workbook]
+    text: Все проценты заданы формулами с двумя знаками
+    options:
+      <<: *edit_options
+      percent_decimals: 2
+  - kind: function
+    metric: M-03 / Точность расчётов
+    user_phrase: false
+    handler: xlsx/raw_structure/edit_calculation
+    artifacts: [source, workbook]
+    text: Проценты и отклонения верны и пересчитываются
+    options:
+      <<: *edit_options
+      mode: percentage
+      plan_header: План, запросов
+      fact_header: Факт, запросов
+      deviation_header: Отклонение, шт.
+  - kind: function
+    metric: M-04 / Сохранность при редактировании
+    user_phrase: false
+    handler: xlsx/raw_structure/workbook_preservation
+    artifacts: [source, workbook]
+    text: Сохранены все исходные листы, данные, формулы и оформление
+    options: *edit_options

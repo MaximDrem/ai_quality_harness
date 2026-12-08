@@ -1,0 +1,9 @@
+id: calculation_accuracy
+phase: common
+checks:
+  - kind: function
+    metric: M-03 / Точность расчётов
+    user_phrase: false
+    handler: xlsx/raw_structure/no_formula_errors
+    artifacts: [workbook]
+    text: В книге нет новых ошибок формул

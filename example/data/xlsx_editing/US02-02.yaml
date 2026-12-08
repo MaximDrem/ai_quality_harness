@@ -1,0 +1,56 @@
+id: US02-02
+user_phrase: |-
+  Исправь только факт запросов для записи PF-001: вместо 96 должно быть 100. Связанные формулы должны пересчитаться. Остальные данные, формулы и скрытый лист не изменяй; исходник сохрани.
+metric_groups:
+  - common/xlsx/sanity
+  - common/xlsx/readability
+  - common/xlsx/layout
+  - common/xlsx/style
+  - xlsx_editing/calculation_accuracy
+  - xlsx_editing/preservation
+attachments:
+  - name: source
+    path: assets/US02.xlsx
+artifacts:
+  - name: workbook
+    type: .xlsx
+    is_final_result: true
+    required: true
+checks:
+  - kind: function
+    metric: M-01А / Следование инструкции
+    user_phrase: false
+    handler: xlsx/raw_structure/requested_edit
+    artifacts: [source, workbook]
+    text: Факт PF-001 изменён на 100
+    options: &edit_options
+      mode: set_value
+      sheet: План_факт
+      key_header: Код
+      expected_records: 180
+      record: PF-001
+      column: Факт, запросов
+      value: 100
+  - kind: function
+    metric: M-03 / Точность расчётов
+    user_phrase: false
+    handler: xlsx/raw_structure/edit_calculation
+    artifacts: [source, workbook]
+    text: Отклонение PF-001 равно -40 и пересчитывается
+    options:
+      <<: *edit_options
+      mode: linked_deviation
+      plan_header: План, запросов
+      fact_header: Факт, запросов
+      deviation_header: Отклонение, шт.
+      expected_value: -40
+      budget_header: Бюджет, тыс. ₽
+      expense_header: Расход, тыс. ₽
+      budget_deviation_header: Отклонение бюджета
+  - kind: function
+    metric: M-04 / Сохранность при редактировании
+    user_phrase: false
+    handler: xlsx/raw_structure/workbook_preservation
+    artifacts: [source, workbook]
+    text: Другие 179 записей, формулы, листы и оформление сохранены
+    options: *edit_options

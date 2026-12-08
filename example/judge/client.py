@@ -181,14 +181,13 @@ async def judge_images(
     first_slide: int = 1,
     scenario: str = "presentation",
 ):
-    """Проверить картинки. first_slide — номер первого изображения (для
-    батчей, чтобы подписи «=== СЛАЙД N ===» были сквозными).
-    """
+    """Проверить картинки со сквозными подписями из профиля сценария."""
     if not image_paths:
         raise ValueError("image_paths cannot be empty")
 
     content: list[dict] = []
     profile = get_llm_profile(scenario)
+    image_label = getattr(profile, "IMAGE_LABEL", "СЛАЙД")
     prompt = profile.build_vision_prompt(
         user_instruction=user_instruction,
         check_instruction=check_instruction,
@@ -203,7 +202,7 @@ async def judge_images(
     )
 
     for i, image_path in enumerate(image_paths, start=first_slide):
-        content.append({"type": "text", "text": f"=== СЛАЙД {i} ==="})
+        content.append({"type": "text", "text": f"=== {image_label} {i} ==="})
         data_uri = image_to_data_uri(image_path)
         content.append(
             {

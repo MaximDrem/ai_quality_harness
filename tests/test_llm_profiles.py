@@ -19,11 +19,16 @@ class DummyChatOpenAI:
         return self
 
 
+class DummyHumanMessage:
+    def __init__(self, content):
+        self.content = content
+
+
 sys.modules.setdefault("langchain_openai", SimpleNamespace(ChatOpenAI=DummyChatOpenAI))
-sys.modules.setdefault("langchain_core.messages", SimpleNamespace(HumanMessage=object))
+sys.modules.setdefault("langchain_core.messages", SimpleNamespace(HumanMessage=DummyHumanMessage))
 
 from example.checks.llm import clear_llm_profile_cache, get_llm_profile
-from example.judge.client import judge_text
+from example.judge.client import judge_images, judge_text
 from example.judge.runner import run_judge
 from example.models import Artifact, ArtifactContext, Check, TestCase
 
@@ -35,6 +40,37 @@ class LlmProfileTests(unittest.TestCase):
     def test_presentations_alias_uses_presentation_profile(self):
         self.assertIs(get_llm_profile("presentations"), get_llm_profile("presentation"))
         self.assertIn("презентаций", get_llm_profile("presentations").SYSTEM_PROMPT)
+
+    def test_xlsx_aliases_use_shared_spreadsheet_profile(self):
+        for scenario in ("xlsx_creation", "xlsx_editing"):
+            profile = get_llm_profile(scenario)
+            self.assertIs(profile, get_llm_profile("xlsx"))
+            self.assertEqual(profile.IMAGE_LABEL, "СТРАНИЦА")
+            self.assertIn("электронных таблиц", profile.SYSTEM_PROMPT)
+            self.assertIn("СТРАНИЦА N", profile.build_vision_prompt(None, "check", 2))
+
+    def test_image_labels_come_from_scenario_profile(self):
+        verdict = SimpleNamespace(success=True, reason="ok")
+        with (
+            patch("example.judge.client._ainvoke_judge", AsyncMock(return_value=verdict)) as invoke,
+            patch("example.judge.client.image_to_data_uri", return_value="data:image/jpeg;base64,AA=="),
+            patch("example.judge.client.HumanMessage", DummyHumanMessage),
+        ):
+            asyncio.run(judge_images(["a.png", "b.png"], None, "check", first_slide=3, scenario="xlsx_creation"))
+        message = invoke.await_args.args[0][1]
+        self.assertEqual(message.content[1]["text"], "=== СТРАНИЦА 3 ===")
+        self.assertEqual(message.content[3]["text"], "=== СТРАНИЦА 4 ===")
+
+    def test_presentation_image_label_is_unchanged(self):
+        verdict = SimpleNamespace(success=True, reason="ok")
+        with (
+            patch("example.judge.client._ainvoke_judge", AsyncMock(return_value=verdict)) as invoke,
+            patch("example.judge.client.image_to_data_uri", return_value="data:image/jpeg;base64,AA=="),
+            patch("example.judge.client.HumanMessage", DummyHumanMessage),
+        ):
+            asyncio.run(judge_images(["a.png"], None, "check", scenario="presentations"))
+        message = invoke.await_args.args[0][1]
+        self.assertEqual(message.content[1]["text"], "=== СЛАЙД 1 ===")
 
     def test_custom_profile_is_loaded_without_runner_changes(self):
         with tempfile.TemporaryDirectory() as directory:

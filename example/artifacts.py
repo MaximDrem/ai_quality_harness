@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 from pathlib import Path
 from typing import Iterable, List, Optional
 
@@ -57,6 +58,10 @@ class ArtifactCollector:
     def __init__(self, case: TestCase, work_dir: Path):
         self.case = case
         self.work_dir = work_dir.resolve()
+        self._source_hashes = {
+            Path(path).resolve(): hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            for path in resolve_attachment_paths(case)
+        }
         names = [spec.name for spec in artifact_specs(case)]
         duplicates = sorted({name for name in names if names.count(name) > 1})
         if duplicates:
@@ -79,6 +84,7 @@ class ArtifactCollector:
                 artifact_type=Path(path).suffix.lower(),
                 origin_path=path,
                 processor=self.case.processor,
+                initial_sha256=self._source_hashes.get(Path(path).resolve()),
             )
             for attachment, path in zip(self.case.attachments, paths)
         ]

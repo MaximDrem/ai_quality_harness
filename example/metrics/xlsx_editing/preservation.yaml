@@ -1,0 +1,9 @@
+id: preservation
+phase: common
+checks:
+  - kind: function
+    metric: M-04 / Сохранность при редактировании
+    user_phrase: false
+    handler: xlsx/raw_structure/source_unmodified
+    artifacts: [source, workbook]
+    text: Исходный файл не перезаписан
