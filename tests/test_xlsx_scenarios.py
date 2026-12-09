@@ -14,8 +14,8 @@ from example.cases import available_scenarios, build_check_list, load_test_cases
 from example.checks.functional import _load_handler, run_functional_check
 from example.checks.functional.xlsx._xlsx_helpers import file_sha256
 from example.checks.processors import get_processor
-from example.evaluate import _judge_case
-from example.models import Artifact, ArtifactContext, Check
+from example.evaluate import _judge_case, _require_verified_file_for_on_time, case_for_validate
+from example.models import Artifact, ArtifactContext, Check, CheckResult
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "xlsx"
@@ -65,6 +65,9 @@ def summary_options(group_header):
 def edit_options(mode):
     base = {
         "sheet": "План_факт",
+        "source_sheet": "План_факт",
+        "target_sheet": "План_факт",
+        "source_header_row": 1,
         "key_header": "Код",
         "expected_records": 180,
         "mode": mode,
@@ -98,10 +101,16 @@ def fake_edit_load_pair(path):
     formulas = load_workbook(path, data_only=False)
     values = load_workbook(path, data_only=False)
     worksheet = values["План_факт"]
-    headers = {cell.value: cell.column for cell in worksheet[1]}
-    for row in range(2, worksheet.max_row + 1):
+    header_row = next(
+        row for row in range(1, min(30, worksheet.max_row) + 1)
+        if worksheet.cell(row, 1).value == "Код"
+    )
+    headers = {cell.value: cell.column for cell in worksheet[header_row]}
+    for row in range(header_row + 1, worksheet.max_row + 1):
         plan = worksheet.cell(row, headers["План, запросов"]).value
         fact = worksheet.cell(row, headers["Факт, запросов"]).value
+        if not isinstance(plan, (int, float)) or not isinstance(fact, (int, float)):
+            continue
         worksheet.cell(row, headers["Отклонение, шт."]).value = fact - plan
         worksheet.cell(row, headers["Отклонение бюджета"]).value = (
             worksheet.cell(row, headers["Расход, тыс. ₽"]).value
@@ -169,7 +178,7 @@ class XlsxScenarioTests(unittest.TestCase):
     def test_scenarios_are_declarative_and_discoverable(self):
         self.assertIn("xlsx_creation", available_scenarios())
         self.assertIn("xlsx_editing", available_scenarios())
-        expected = {"xlsx_creation": [13, 13], "xlsx_editing": [13, 12]}
+        expected = {"xlsx_creation": [16, 16], "xlsx_editing": [15, 14]}
         for scenario, counts in expected.items():
             cases = load_test_cases(scenario=scenario)
             checklists = [build_check_list(case) for case in cases]
@@ -181,8 +190,10 @@ class XlsxScenarioTests(unittest.TestCase):
                     {check.handler for check in presentation},
                     {
                         "xlsx/raw_structure/cell_readability",
+                        "xlsx/raw_structure/source_dates_readable",
                         "xlsx/raw_structure/table_alignment",
                         "xlsx/raw_structure/table_style",
+                        "rendered_photos/file_renderable",
                     },
                 )
                 for check in checks:
@@ -235,6 +246,8 @@ class XlsxReferenceTests(unittest.TestCase):
                     "xlsx/raw_structure/summary_structure",
                     "xlsx/raw_structure/summary_formulas",
                     "xlsx/raw_structure/cell_readability",
+                    "xlsx/raw_structure/source_dates_readable",
+                    "xlsx/raw_structure/source_unmodified",
                     "xlsx/raw_structure/table_alignment",
                     "xlsx/raw_structure/table_style",
                     "xlsx/raw_structure/workbook_openable",
@@ -511,17 +524,17 @@ class XlsxReferenceTests(unittest.TestCase):
 
     def test_requested_edit_supports_configured_header_row(self):
         with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.xlsx"
             path = Path(directory) / "shifted.xlsx"
             workbook = Workbook()
             worksheet = workbook.active
             worksheet.title = "Data"
+            worksheet.append(["Key", "Value"])
+            worksheet.append(["A", 10])
+            worksheet.append(["B", 20])
+            workbook.save(source)
+            worksheet.insert_rows(1, 3)
             worksheet["A1"] = "Title"
-            worksheet["A4"] = "Key"
-            worksheet["B4"] = "Value"
-            worksheet["A5"] = "A"
-            worksheet["B5"] = 10
-            worksheet["A6"] = "B"
-            worksheet["B6"] = 20
             workbook.save(path)
             workbook.close()
             options = {
@@ -531,8 +544,196 @@ class XlsxReferenceTests(unittest.TestCase):
                 "header_row": 4,
                 "changes": [{"record": "A", "column": "Value", "value": 10}],
             }
-            result = evaluate("xlsx/raw_structure/requested_edit", US02_SOURCE, path, options)
+            result = evaluate("xlsx/raw_structure/requested_edit", source, path, options)
             self.assertTrue(result.success, result.reason)
+
+    def test_requested_edit_and_calculation_detect_shifted_header(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "shifted.xlsx"
+            workbook = load_workbook(FIXTURES / "US02-02.xlsx")
+            worksheet = workbook["План_факт"]
+            worksheet.insert_rows(1)
+            worksheet["G3"] = "=F3-E3"
+            worksheet["J3"] = "=I3-H3"
+            summary_row = worksheet.max_row + 2
+            worksheet.cell(summary_row, 1).value = "Итого за месяц"
+            worksheet.cell(summary_row + 1, 1).value = "Итого за месяц"
+            workbook.save(path)
+            workbook.close()
+            requested = evaluate("xlsx/raw_structure/requested_edit", US02_SOURCE, path, edit_options("set_value"))
+            self.assertTrue(requested.success, requested.reason)
+            options = dict(
+                edit_options("set_value"),
+                mode="linked_deviation",
+                plan_header="План, запросов",
+                fact_header="Факт, запросов",
+                deviation_header="Отклонение, шт.",
+                expected_value=-40,
+                budget_header="Бюджет, тыс. ₽",
+                expense_header="Расход, тыс. ₽",
+                budget_deviation_header="Отклонение бюджета",
+            )
+            def cached(artifact, sheet, coordinate):
+                worksheet = artifact.raw_structure.workbook[sheet]
+                cell = worksheet[coordinate]
+                if cell.column == 7:
+                    return worksheet.cell(cell.row, 6).value - worksheet.cell(cell.row, 5).value
+                if cell.column == 10:
+                    return worksheet.cell(cell.row, 9).value - worksheet.cell(cell.row, 8).value
+                raise AssertionError(coordinate)
+            module = "example.checks.functional.xlsx.raw_structure.edit_calculation"
+            with (
+                patch(module + ".recalculate_file", side_effect=lambda path, _: Path(path)),
+                patch(module + ".load_pair", side_effect=fake_edit_load_pair),
+                patch(module + ".cached_value", side_effect=cached),
+            ):
+                result = evaluate("xlsx/raw_structure/edit_calculation", US02_SOURCE, path, options)
+                self.assertTrue(result.success, result.reason)
+            workbook = load_workbook(path)
+            workbook["План_факт"]["F3"] = 99
+            workbook.save(path)
+            workbook.close()
+            requested = evaluate("xlsx/raw_structure/requested_edit", US02_SOURCE, path, edit_options("set_value"))
+            self.assertFalse(requested.success)
+            with (
+                patch(module + ".recalculate_file", side_effect=lambda path, _: Path(path)),
+                patch(module + ".load_pair", side_effect=fake_edit_load_pair),
+                patch(module + ".cached_value", side_effect=cached),
+            ):
+                result = evaluate("xlsx/raw_structure/edit_calculation", US02_SOURCE, path, options)
+                self.assertFalse(result.success)
+
+    def test_added_column_width_is_allowed_and_hidden_archive_is_checked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "width.xlsx"
+            workbook = load_workbook(FIXTURES / "US02-01.xlsx")
+            workbook["План_факт"].column_dimensions["K"].width = 26
+            workbook.save(path)
+            workbook.close()
+            result = evaluate("xlsx/raw_structure/workbook_preservation", US02_SOURCE, path, edit_options("add_column"))
+            self.assertTrue(result.success, result.reason)
+            workbook = load_workbook(path)
+            workbook["Архив"].sheet_state = "visible"
+            workbook.save(path)
+            workbook.close()
+            result = evaluate("xlsx/raw_structure/workbook_preservation", US02_SOURCE, path, edit_options("add_column"))
+            self.assertFalse(result.success)
+            self.assertIn("Архив", result.reason)
+            self.assertIn("sheet_state", result.reason)
+
+    def test_summary_must_be_on_a_separate_sheet(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.xlsx"
+            same = Path(directory) / "same.xlsx"
+            separate = Path(directory) / "separate.xlsx"
+            workbook = Workbook()
+            worksheet = workbook.active
+            worksheet.title = "Реестр"
+            worksheet.append(["ID записи", "Подразделение", "Запросы", "Успешные"])
+            worksheet.append(["LOG-1", "A", 10, 8])
+            worksheet.append(["LOG-2", "A", 5, 4])
+            workbook.save(source)
+            workbook.save(same)
+            workbook.close()
+            for target, split in ((same, False), (separate, True)):
+                workbook = load_workbook(source)
+                worksheet = workbook["Реестр"] if not split else workbook.create_sheet("Сводка")
+                worksheet.append([])
+                worksheet.append(["Подразделение", "Количество записей", "Запросы", "Успешные"])
+                worksheet.append(["A", "=COUNTA(1)", "=SUM(1)", "=SUM(1)"])
+                workbook.save(target)
+                workbook.close()
+            options = summary_options("Подразделение")
+            result = evaluate("xlsx/raw_structure/summary_structure", source, same, options)
+            self.assertFalse(result.success)
+            self.assertIn("разных листах", result.reason)
+            result = evaluate("xlsx/raw_structure/summary_structure", source, separate, options)
+            self.assertTrue(result.success, result.reason)
+
+    def test_source_dates_readable_rejects_serial_numbers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "serial-date.xlsx"
+            workbook = load_workbook(FIXTURES / "US01-01.xlsx")
+            cell = workbook["Исходные"]["B2"]
+            cell.value = 46206
+            cell.number_format = "0"
+            workbook.save(path)
+            workbook.close()
+            result = evaluate("xlsx/raw_structure/source_dates_readable", US01_SOURCE, path, summary_options("Подразделение"))
+            self.assertFalse(result.success)
+            self.assertIn("B2", result.reason)
+
+    def test_source_dates_readable_passes_workbook_without_dates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.xlsx"
+            final = Path(directory) / "final.xlsx"
+            workbook = Workbook()
+            worksheet = workbook.active
+            worksheet.title = "Data"
+            worksheet.append(["Key", "Value"])
+            worksheet.append(["A", 1])
+            worksheet.append(["B", 2])
+            workbook.save(source)
+            workbook.save(final)
+            workbook.close()
+            options = {"source_sheet": "Data", "key_header": "Key"}
+            result = evaluate("xlsx/raw_structure/source_dates_readable", source, final, options)
+            self.assertTrue(result.success, result.reason)
+
+    def test_creation_requires_a_distinct_final_file(self):
+        result = evaluate("xlsx/raw_structure/source_unmodified", US01_SOURCE, US01_SOURCE, {})
+        self.assertFalse(result.success)
+
+    def test_one_decimal_percent_is_allowed_without_extra_format_requirement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "one-decimal.xlsx"
+            workbook = load_workbook(FIXTURES / "US02-01.xlsx")
+            for row in range(2, 182):
+                workbook["План_факт"].cell(row, 11).number_format = "0.0%"
+            workbook.save(path)
+            workbook.close()
+            result = evaluate("xlsx/raw_structure/derived_column_formulas", US02_SOURCE, path, edit_options("add_column"))
+            self.assertTrue(result.success, result.reason)
+            result = evaluate(
+                "xlsx/raw_structure/derived_column_formulas",
+                US02_SOURCE,
+                path,
+                dict(edit_options("add_column"), percent_decimals=2),
+            )
+            self.assertFalse(result.success)
+
+    def test_on_time_verdicts_and_verified_file_gate(self):
+        final = make_artifact(FIXTURES / "US01-01.xlsx", "final", "workbook")
+        check = Check(
+            text="on time",
+            kind="function",
+            handler="path/on_time",
+            artifacts=["workbook"],
+            options={"max_seconds": 120},
+        )
+        context = ArtifactContext(items=[final], processed=True, agent_time_sec=120)
+        timing = run_functional_check(check, context)
+        self.assertTrue(timing.success, timing.reason)
+        quality_check = Check(text="quality", kind="function", handler="path/file_exists")
+        _require_verified_file_for_on_time([
+            CheckResult(check=quality_check, success=True),
+            timing,
+        ])
+        self.assertTrue(timing.success)
+        _require_verified_file_for_on_time([
+            CheckResult(check=quality_check, success=False),
+            timing,
+        ])
+        self.assertFalse(timing.success)
+        self.assertIn("не прошёл", timing.reason)
+        context.agent_time_sec = 120.001
+        self.assertFalse(run_functional_check(check, context).success)
+        context.agent_time_sec = 0
+        self.assertFalse(run_functional_check(check, context).success)
+        context.agent_time_sec = None
+        self.assertFalse(run_functional_check(check, context).success)
+        case = case_for_validate(str(FIXTURES / "US01-01.xlsx"), "US01-01", None, "xlsx_creation")
+        self.assertFalse(any(item.handler == "path/on_time" for item in case.check_list))
 
     def test_percentage_formulas_do_not_require_cached_values(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -561,6 +762,7 @@ class XlsxReferenceTests(unittest.TestCase):
                     "xlsx/raw_structure/workbook_preservation",
                     "xlsx/raw_structure/source_unmodified",
                     "xlsx/raw_structure/cell_readability",
+                    "xlsx/raw_structure/source_dates_readable",
                     "xlsx/raw_structure/table_alignment",
                     "xlsx/raw_structure/table_style",
                     "xlsx/raw_structure/workbook_openable",

@@ -10,7 +10,9 @@ from example.checks.functional.xlsx._xlsx_helpers import (
     close_pair,
     copy_for_mutation,
     file_sha256,
+    find_header_row,
     load_pair,
+    matching_record_rows,
     recalculate_file,
     resolve_header,
     source_and_final,
@@ -45,10 +47,26 @@ def _check_percentage(values, sheet, rows, columns):
             _assert_cached(values[sheet].cell(row, columns["deviation"]).value, fact - plan, coordinate)
 
 
-def _percentage(artifact, options, directory):
+def _percentage(source, artifact, options, directory):
     worksheet = worksheet_by_name(workbook_of(artifact), options["sheet"])
-    header_row = int(options.get("header_row") or 1)
-    rows = unique_record_rows(worksheet, options["key_header"], header_row)
+    header_row = find_header_row(
+        worksheet,
+        [
+            options["key_header"],
+            options["plan_header"],
+            options["fact_header"],
+            options["target_header"],
+            options.get("deviation_header"),
+        ],
+        int(options.get("header_row") or 1),
+    )
+    source_worksheet = worksheet_by_name(workbook_of(source), options["sheet"])
+    source_rows = unique_record_rows(
+        source_worksheet,
+        options["key_header"],
+        int(options.get("source_header_row") or 1),
+    )
+    rows = matching_record_rows(worksheet, options["key_header"], header_row, source_rows)
     expected_records = options.get("expected_records")
     if expected_records is not None and len(rows) != int(expected_records):
         raise ValueError(f"Ожидалось {expected_records} записей, получено {len(rows)}")
@@ -92,10 +110,28 @@ def _percentage(artifact, options, directory):
     return f"Все {len(rows)} расчётов корректны и пересчитываются"
 
 
-def _linked_deviation(artifact, options, directory):
+def _linked_deviation(source, artifact, options, directory):
     worksheet = worksheet_by_name(workbook_of(artifact), options["sheet"])
-    header_row = int(options.get("header_row") or 1)
-    rows = unique_record_rows(worksheet, options["key_header"], header_row)
+    header_row = find_header_row(
+        worksheet,
+        [
+            options["key_header"],
+            options["plan_header"],
+            options["fact_header"],
+            options["deviation_header"],
+            options.get("budget_header"),
+            options.get("expense_header"),
+            options.get("budget_deviation_header"),
+        ],
+        int(options.get("header_row") or 1),
+    )
+    source_worksheet = worksheet_by_name(workbook_of(source), options["sheet"])
+    source_rows = unique_record_rows(
+        source_worksheet,
+        options["key_header"],
+        int(options.get("source_header_row") or 1),
+    )
+    rows = matching_record_rows(worksheet, options["key_header"], header_row, source_rows)
     key = options["record"]
     if key not in rows:
         raise ValueError(f"Запись {key!r} не найдена")
@@ -151,9 +187,9 @@ def run(check, artifacts, user_phrase=None, context=None):
         with tempfile.TemporaryDirectory(prefix="xlsx_edit_") as directory:
             mode = check.options.get("mode")
             if mode == "percentage":
-                message = _percentage(final, check.options, directory)
+                message = _percentage(source, final, check.options, directory)
             elif mode == "linked_deviation":
-                message = _linked_deviation(final, check.options, directory)
+                message = _linked_deviation(source, final, check.options, directory)
             else:
                 raise ValueError(f"Неподдерживаемый mode: {mode!r}")
         if file_sha256(source.path) != source_hash or file_sha256(final.path) != final_hash:

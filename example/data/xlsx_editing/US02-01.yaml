@@ -12,11 +12,17 @@ parameters: &edit_options
   target_header: Выполнение плана, %
 metric_groups:
   - common/xlsx/sanity
+  - common/xlsx/timeliness
   - common/xlsx/content
   - id: xlsx_editing/preservation
     options: *edit_options
   - common/xlsx/calculation_health
-  - common/xlsx/readability
+  - id: common/xlsx/readability
+    options:
+      source_sheet: План_факт
+      source_header_row: 1
+      target_sheet: План_факт
+      key_header: Код
   - common/xlsx/layout
   - common/xlsx/style
 attachments:
@@ -40,10 +46,8 @@ checks:
     user_phrase: false
     handler: xlsx/raw_structure/derived_column_formulas
     artifacts: [source, workbook]
-    text: Все проценты заданы формулами с двумя знаками
-    options:
-      <<: *edit_options
-      percent_decimals: 2
+    text: Все проценты заданы формулами
+    options: *edit_options
   - kind: function
     metric: M-03 / Точность расчётов
     user_phrase: false

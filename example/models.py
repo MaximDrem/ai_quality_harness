@@ -60,6 +60,7 @@ CollectedArtifact = Artifact
 class ArtifactContext:
     items: List[Artifact] = field(default_factory=list)
     processed: bool = False
+    agent_time_sec: Optional[float] = None
 
     @property
     def photos(self) -> Dict[str, List[str]]:

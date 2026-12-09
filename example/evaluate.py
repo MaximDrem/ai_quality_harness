@@ -62,6 +62,16 @@ def _missing_artifact_results(case: TestCase, context: ArtifactContext) -> List[
     return results
 
 
+def _require_verified_file_for_on_time(results: List[CheckResult]) -> None:
+    quality = [result for result in results if result.check.handler != "path/on_time"]
+    for result in results:
+        if result.check.handler != "path/on_time" or not result.success:
+            continue
+        if any(not item.success for item in quality):
+            result.success = False
+            result.reason += "; файл не прошёл обязательные проверки"
+
+
 def _result_metadata(
     case: TestCase,
     skills: List[str],
@@ -112,6 +122,7 @@ async def evaluate_case(
             for path in abs_artifacts
         ]
     )
+    context.agent_time_sec = agent_time_sec if evaluate_agent else None
     for index, artifact in enumerate(context.items, start=1):
         if artifact.path:
             artifact.render_dir = str(
@@ -163,6 +174,7 @@ async def evaluate_case(
     functional_results = run_functional_checks(case, context)
     llm_results = await _judge_case(case, context)
     all_results = missing_results + functional_results + llm_results
+    _require_verified_file_for_on_time(all_results)
     final_photos = [
         photo
         for artifact in context.select(["final"])
@@ -236,6 +248,7 @@ def case_for_validate(
     else:
         check_list = []
 
+    check_list = [check for check in check_list if check.handler != "path/on_time"]
     if base is not None:
         return replace(base, id="example", check_list=check_list)
     return TestCase(

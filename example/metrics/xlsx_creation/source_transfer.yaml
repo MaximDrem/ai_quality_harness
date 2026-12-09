@@ -13,3 +13,9 @@ checks:
     handler: xlsx/raw_structure/source_formulas_preserved
     artifacts: [source, workbook]
     text: Все исходные формулы во всех столбцах сохранены
+  - kind: function
+    metric: M-01А / Следование инструкции
+    user_phrase: false
+    handler: xlsx/raw_structure/source_unmodified
+    artifacts: [source, workbook]
+    text: Создан отдельный XLSX, исходник не изменён

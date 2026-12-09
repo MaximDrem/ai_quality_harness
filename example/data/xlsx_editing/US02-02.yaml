@@ -16,11 +16,17 @@ parameters: &edit_options
       value: 100
 metric_groups:
   - common/xlsx/sanity
+  - common/xlsx/timeliness
   - common/xlsx/content
   - id: xlsx_editing/preservation
     options: *edit_options
   - common/xlsx/calculation_health
-  - common/xlsx/readability
+  - id: common/xlsx/readability
+    options:
+      source_sheet: План_факт
+      source_header_row: 1
+      target_sheet: План_факт
+      key_header: Код
   - common/xlsx/layout
   - common/xlsx/style
 attachments:

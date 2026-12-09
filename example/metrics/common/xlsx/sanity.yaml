@@ -11,8 +11,3 @@ checks:
     user_phrase: false
     handler: xlsx/raw_structure/workbook_openable
     text: XLSX читается как книга
-  - kind: function
-    metric: M-01Б / Открываемость
-    user_phrase: false
-    handler: rendered_photos/file_renderable
-    text: Полный рендер XLSX построен

@@ -16,6 +16,7 @@ from example.render.xlsx import (
     _active_worksheet_xml,
     _inject_cell_value,
     _params_xml,
+    _truncated_text_cells,
     _write_active_copy,
     find_all_fonts,
     render_xlsx,
@@ -66,6 +67,33 @@ class R7XlsxTests(unittest.TestCase):
                 self.assertEqual(find_all_fonts(), fonts)
         with patch.dict(os.environ, {"LIBREOFFICE_PATH": "/tmp/custom-libreoffice"}):
             self.assertEqual(_libreoffice_path(), "/tmp/custom-libreoffice")
+
+    def test_truncated_pdf_cell_suffix_is_rejected(self):
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet["A1"] = "Источник содержит полный текст без обрезки окончания"
+        self.assertEqual(
+            _truncated_text_cells(worksheet, "Источник содержит полный текст без обрезки окончания"),
+            [],
+        )
+        truncated = _truncated_text_cells(worksheet, "Источник содержит полный текст")
+        self.assertEqual(len(truncated), 1)
+        self.assertIn("A1", truncated[0])
+        repeated = _truncated_text_cells(
+            worksheet,
+            "Источник содержит полный текст без обрезки окончания\fИсточник содержит полный текст",
+        )
+        self.assertEqual(len(repeated), 1)
+        worksheet.row_dimensions[1].hidden = True
+        self.assertEqual(_truncated_text_cells(worksheet, ""), [])
+        worksheet.row_dimensions[1].hidden = False
+        worksheet["A2"] = "Проверка: сумма по подразделениям"
+        interleaved = (
+            "Источник содержит полный текст без обрезки окончания\n"
+            "Проверка " + "шум " * 20 + "сумма по подразделениям"
+        )
+        self.assertEqual(_truncated_text_cells(worksheet, interleaved), [])
+        workbook.close()
 
     def test_renderer_rejects_pdf_without_source_text(self):
         with tempfile.TemporaryDirectory() as directory:

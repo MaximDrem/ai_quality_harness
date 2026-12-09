@@ -252,6 +252,8 @@ def _compare_edited_sheet(before, after, options):
         index = before[f"{name}{source_header_row}"].column
         header = normalized_header(before.cell(source_header_row, index).value)
         final_index = final_headers.get(header, index)
+        if not header and final_index == added_column:
+            continue
         final_name = get_column_letter(final_index)
         if final_dimensions.get(final_name) != signature:
             raise ValueError(f"{before.title}: изменён размер или видимость столбца {name}")

@@ -95,6 +95,25 @@ def resolve_header(worksheet, expected: Any, row: int = 1) -> int:
     raise ValueError(f"Лист {worksheet.title!r}: не найден заголовок {aliases!r}")
 
 
+def find_header_row(worksheet, required: Sequence[Any], preferred_row: int = 1, search_rows: int = 30) -> int:
+    expected = [item for item in required if item not in (None, "")]
+    candidates = []
+    for row in range(1, min(search_rows, worksheet.max_row) + 1):
+        try:
+            for item in expected:
+                resolve_header(worksheet, item, row)
+        except ValueError:
+            continue
+        candidates.append(row)
+    if preferred_row in candidates:
+        return preferred_row
+    if len(candidates) == 1:
+        return candidates[0]
+    if not candidates:
+        raise ValueError(f"Лист {worksheet.title!r}: строка заголовков не найдена")
+    raise ValueError(f"Лист {worksheet.title!r}: неоднозначные строки заголовков {candidates}")
+
+
 def worksheet_by_name(workbook, name: str):
     if not name:
         return None
@@ -292,6 +311,8 @@ def find_summary(
     if len(candidates) != 1:
         raise ValueError(f"Ожидался один лист сводки, найдено: {len(candidates)}")
     worksheet, header_row, group_column, measure_columns, hint = candidates[0]
+    if worksheet.title == final_source.worksheet.title:
+        raise ValueError("Сводка и исходные строки должны находиться на разных листах")
     for column in [group_column, *measure_columns.values()]:
         if column < 1 or column > worksheet.max_column or worksheet.cell(header_row, column).value is None:
             raise ValueError("Координаты сводки не указывают на существующие заголовки")
@@ -441,6 +462,25 @@ def unique_record_rows(worksheet, key_header: Any, header_row: int = 1) -> dict[
         result[key] = row
     if not result:
         raise ValueError(f"На листе {worksheet.title!r} нет записей")
+    return result
+
+
+def matching_record_rows(worksheet, key_header: Any, header_row: int, expected_keys: Iterable[Any]) -> dict[Any, int]:
+    expected = set(expected_keys)
+    key_column = resolve_header(worksheet, key_header, header_row)
+    result = {}
+    for row in range(header_row + 1, worksheet.max_row + 1):
+        key = worksheet.cell(row, key_column).value
+        if key not in expected:
+            continue
+        if key in result:
+            raise ValueError(f"Повторный идентификатор записи {key!r}")
+        result[key] = row
+    missing = expected - set(result)
+    if missing:
+        raise ValueError(f"Не найдены записи источника: {sorted(map(str, missing))[:10]}")
+    if not result:
+        raise ValueError(f"На листе {worksheet.title!r} нет записей источника")
     return result
 
 

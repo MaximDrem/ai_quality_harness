@@ -6,3 +6,14 @@ checks:
     user_phrase: false
     handler: xlsx/raw_structure/cell_readability
     text: Видимые ячейки имеют читаемые шрифты и форматы
+  - kind: function
+    metric: M-05 / Читаемость и оформление
+    user_phrase: false
+    handler: xlsx/raw_structure/source_dates_readable
+    artifacts: [source, workbook]
+    text: Даты из источника отображаются как даты
+  - kind: function
+    metric: M-05 / Читаемость и оформление
+    user_phrase: false
+    handler: rendered_photos/file_renderable
+    text: Полный рендер XLSX построен без ошибок

@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from openpyxl.utils import get_column_letter
 from PIL import Image
 
 from example.checks.processors._xlsx_io import load_xlsx
@@ -378,6 +379,55 @@ def prepare_render_source(source: Path, directory: Path) -> tuple[Path, int]:
     return target, len(missing)
 
 
+def _ordered_tokens_present(tokens, expected) -> bool:
+    for start, token in enumerate(tokens):
+        if token != expected[0]:
+            continue
+        window = tokens[start:start + len(expected) + 40]
+        cursor = 1
+        try:
+            for item in expected[1:]:
+                cursor = window.index(item, cursor) + 1
+        except ValueError:
+            continue
+        return True
+    return False
+
+
+def _truncated_text_cells(worksheet, pdf_text: str) -> list[str]:
+    pages = [
+        [token.casefold() for token in re.findall(r"[\w-]+", page, re.UNICODE)]
+        for page in pdf_text.split("\f")
+    ]
+    truncated = []
+    for row in worksheet.iter_rows():
+        for cell in row:
+            if cell.data_type == "f" or not isinstance(cell.value, str):
+                continue
+            if worksheet.row_dimensions[cell.row].hidden:
+                continue
+            if worksheet.column_dimensions[get_column_letter(cell.column)].hidden:
+                continue
+            tokens = [token.casefold() for token in re.findall(r"[\w-]+", cell.value, re.UNICODE)]
+            if len(tokens) < 4:
+                continue
+            prefix = tokens[:4]
+            suffix = tokens[-4:]
+            complete = False
+            partial_pages = []
+            for page_index, page_tokens in enumerate(pages, start=1):
+                has_prefix = _ordered_tokens_present(page_tokens, prefix)
+                has_suffix = _ordered_tokens_present(page_tokens, suffix)
+                if has_prefix and has_suffix:
+                    complete = True
+                if has_prefix != has_suffix:
+                    partial_pages.append(page_index)
+            if partial_pages or not complete:
+                detail = f"страницы {partial_pages}" if partial_pages else "текст не найден"
+                truncated.append(f"{cell.coordinate} ({detail}: {' '.join(suffix)})")
+    return truncated
+
+
 def _validate_pdf_text(workbook_path: Path, pdf: Path, sheet_name: str) -> None:
     workbook = load_xlsx(workbook_path, data_only=False)
     try:
@@ -386,6 +436,10 @@ def _validate_pdf_text(workbook_path: Path, pdf: Path, sheet_name: str) -> None:
         for row in worksheet.iter_rows():
             for cell in row:
                 if cell.data_type == "f" or not isinstance(cell.value, str):
+                    continue
+                if worksheet.row_dimensions[cell.row].hidden:
+                    continue
+                if worksheet.column_dimensions[get_column_letter(cell.column)].hidden:
                     continue
                 for token in re.findall(r"[\w-]+", cell.value, re.UNICODE):
                     if len(token) >= 3 and any(character.isalpha() for character in token):
@@ -410,6 +464,11 @@ def _validate_pdf_text(workbook_path: Path, pdf: Path, sheet_name: str) -> None:
     if coverage < 0.8:
         raise RuntimeError(
             f"R7 PDF листа {sheet_name!r} содержит только {len(covered)}/{len(tokens)} текстовых образцов"
+        )
+    truncated = _truncated_text_cells(worksheet, text)
+    if truncated:
+        raise RuntimeError(
+            f"R7 PDF листа {sheet_name!r} содержит обрезанный текст: {truncated[:10]}"
         )
 
 

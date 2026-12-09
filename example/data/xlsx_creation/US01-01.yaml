@@ -16,6 +16,7 @@ parameters: &summary_options
   total_labels: [Итого]
 metric_groups:
   - common/xlsx/sanity
+  - common/xlsx/timeliness
   - common/xlsx/content
   - id: xlsx_creation/source_transfer
     options:
@@ -24,7 +25,11 @@ metric_groups:
       expected_rows: 480
       expected_count: 480
   - common/xlsx/calculation_health
-  - common/xlsx/readability
+  - id: common/xlsx/readability
+    options:
+      source_sheet: Реестр
+      source_header_row: 1
+      key_header: ID записи
   - common/xlsx/layout
   - common/xlsx/style
   - id: xlsx_creation/summary

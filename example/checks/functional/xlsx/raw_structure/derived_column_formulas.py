@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from example.checks._helpers import ok, unavailable
 from example.checks.functional.xlsx._xlsx_helpers import (
+    find_header_row,
+    matching_record_rows,
     resolve_header,
     source_and_final,
     unique_record_rows,
@@ -12,10 +14,20 @@ from example.checks.functional.xlsx._xlsx_helpers import (
 
 def run(check, artifacts, user_phrase=None, context=None):
     try:
-        _, final = source_and_final(artifacts)
+        source, final = source_and_final(artifacts)
         worksheet = worksheet_by_name(workbook_of(final), check.options["sheet"])
-        header_row = int(check.options.get("header_row") or 1)
-        rows = unique_record_rows(worksheet, check.options["key_header"], header_row)
+        header_row = find_header_row(
+            worksheet,
+            [check.options["key_header"], check.options["target_header"]],
+            int(check.options.get("header_row") or 1),
+        )
+        source_worksheet = worksheet_by_name(workbook_of(source), check.options["sheet"])
+        source_rows = unique_record_rows(
+            source_worksheet,
+            check.options["key_header"],
+            int(check.options.get("source_header_row") or 1),
+        )
+        rows = matching_record_rows(worksheet, check.options["key_header"], header_row, source_rows)
         expected_records = check.options.get("expected_records")
         if expected_records is not None and len(rows) != int(expected_records):
             raise ValueError(f"Ожидалось {expected_records} записей, получено {len(rows)}")
