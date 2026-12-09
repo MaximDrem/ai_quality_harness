@@ -3,16 +3,20 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from openpyxl import Workbook
 
+from example.checks.processors._xlsx_io import load_xlsx
 from example.render.xlsx import (
     _active_workbook_xml,
     _active_worksheet_xml,
+    _inject_cell_value,
     _params_xml,
+    _write_active_copy,
     find_all_fonts,
     render_xlsx,
 )
@@ -42,6 +46,17 @@ class R7XlsxTests(unittest.TestCase):
         updated = _active_worksheet_xml(worksheet.encode(), True).decode()
         self.assertEqual(updated.count("<sheetViews"), 1)
         self.assertIn('tabSelected="1"', updated)
+
+    def test_cached_value_injection_preserves_formula(self):
+        xml = '<worksheet><sheetData><row r="1"><c r="B1"><f>A1+A2</f><v></v></c></row></sheetData></worksheet>'
+        updated = _inject_cell_value(xml, "B1", 5)
+        self.assertIn("<f>A1+A2</f>", updated)
+        self.assertIn("<v>5</v>", updated)
+        prefixed = '<x:worksheet xmlns:x="urn:test"><x:sheetData><x:row><x:c r="B1"><x:f>A1+A2</x:f></x:c></x:row></x:sheetData></x:worksheet>'
+        updated = _inject_cell_value(prefixed, "B1", "готово")
+        self.assertIn("<x:f>A1+A2</x:f>", updated)
+        self.assertIn("<x:v>готово</x:v>", updated)
+        self.assertIn('t="str"', updated)
 
     def test_font_and_libreoffice_environment_overrides_have_priority(self):
         with tempfile.TemporaryDirectory() as directory:

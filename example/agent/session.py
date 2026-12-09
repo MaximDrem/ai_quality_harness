@@ -118,6 +118,7 @@ async def run_case(
                 agent_time_sec = ended - started if ended >= started else 0.0
                 tokens = collect_tokens(result.events)
 
+    await collector.resolve_final_selection(result)
     artifact_context = collector.finalize(result, output_paths)
     artifacts = artifact_context.paths(["final"])
     skills, tools = collect_skills_tools(result.events)

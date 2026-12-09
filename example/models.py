@@ -44,6 +44,7 @@ class Artifact:
     rendered_photos: List[str] = field(default_factory=list)
     render_backend: Optional[str] = None
     render_warnings: List[str] = field(default_factory=list)
+    render_errors: List[str] = field(default_factory=list)
     tool_calls: List[Dict[str, Any]] = field(default_factory=list)
     results: List["CheckResult"] = field(default_factory=list)
     processing_errors: Dict[str, str] = field(default_factory=dict)

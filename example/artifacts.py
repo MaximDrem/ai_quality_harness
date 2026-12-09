@@ -58,6 +58,7 @@ class ArtifactCollector:
     def __init__(self, case: TestCase, work_dir: Path):
         self.case = case
         self.work_dir = work_dir.resolve()
+        self._selected_explicit: Optional[List[Path]] = None
         self._source_hashes = {
             Path(path).resolve(): hashlib.sha256(Path(path).read_bytes()).hexdigest()
             for path in resolve_attachment_paths(case)
@@ -143,6 +144,8 @@ class ArtifactCollector:
         return paths
 
     def _explicit_final_paths(self, result) -> List[Path]:
+        if self._selected_explicit is not None:
+            return self._selected_explicit
         if not [spec for spec in artifact_specs(self.case, True) if spec.kind != "message"]:
             return []
         message = self._final_message(result)
@@ -155,6 +158,28 @@ class ArtifactCollector:
                 paths.append(path)
         return paths
 
+    async def resolve_final_selection(self, result) -> None:
+        candidates = self._explicit_final_paths(result)
+        if len(candidates) <= 1:
+            self._selected_explicit = candidates
+            return
+        message = self._final_message(result)
+        if message is None:
+            raise ValueError("Несколько файлов без завершённого сообщения агента")
+        display = {
+            str(path.relative_to(self.work_dir)) if path.is_relative_to(self.work_dir) else str(path): path
+            for path in candidates
+        }
+        print(
+            f"[run:{self.case.id}] В финальном сообщении агента несколько артефактов: "
+            f"{len(candidates)}; запускаю LLM-выбор"
+        )
+        from example.judge.client import select_artifact_path
+
+        selected = await select_artifact_path(message.text, self.case.user_phrase, list(display))
+        self._selected_explicit = [display[selected]]
+        print(f"[run:{self.case.id}] LLM выбор артефакта: {selected}")
+
     def _paths_for_spec(
         self,
         spec: ArtifactSpec,
@@ -164,7 +189,9 @@ class ArtifactCollector:
     ) -> List[Path]:
         explicit_matches = [path for path in explicit if _matches(spec, path, self.work_dir)]
         if explicit_matches:
-            return [explicit_matches[-1]]
+            if len(explicit_matches) > 1:
+                raise ValueError(f"Явные финальные пути артефакта {spec.name!r} неоднозначны")
+            return explicit_matches
         matches = [path for path in fallback if _matches(spec, path, self.work_dir)]
         if len(matches) > 1 and not allow_multiple:
             relative = [
@@ -231,7 +258,7 @@ class ArtifactCollector:
         def present(spec: ArtifactSpec) -> bool:
             if spec.kind == "message":
                 return bool(message and message.text.strip())
-            return bool(self._paths_for_spec(spec, explicit, fallback))
+            return bool(self._paths_for_spec(spec, explicit, fallback, allow_multiple=True))
 
         if not file_specs:
             if required:

@@ -40,6 +40,7 @@ class Processor(OfficeProcessor):
         result = render_xlsx(artifact.path, output_dir)
         artifact.render_backend = "r7"
         artifact.render_warnings = list(result.get("warnings", []))
+        artifact.render_errors = list(result.get("errors", []))
         return list(result.get("photos_path", [])) if result.get("correct") else []
 
     def build_text(self, artifact) -> str:

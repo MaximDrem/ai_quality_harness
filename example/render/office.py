@@ -116,6 +116,7 @@ def _pdf_to_pngs(pdf_path: Path, output_dir: Path, dpi: int) -> List[Path]:
     """PDF -> PNG-страницы через pdftoppm, в натуральном порядке."""
     if shutil.which("pdftoppm") is None:
         raise RuntimeError("pdftoppm not found. Install poppler-utils.")
+    output_dir.mkdir(parents=True, exist_ok=True)
     output_prefix = output_dir / "page"
     result = subprocess.run(
         [
@@ -132,7 +133,7 @@ def _pdf_to_pngs(pdf_path: Path, output_dir: Path, dpi: int) -> List[Path]:
         timeout=180,
     )
     if result.returncode != 0:
-        return []
+        raise RuntimeError(f"pdftoppm failed: {(result.stderr or result.stdout).strip()}")
     return sorted(
         output_dir.glob("page-*.png"),
         key=lambda p: _natural_page_sort_key(p.name),

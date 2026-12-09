@@ -7,8 +7,11 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.sax.saxutils import escape
+
+from PIL import Image
 
 from example.checks.processors._xlsx_io import load_xlsx
 from .office import _clear_render_pngs, _is_blank_png, _pdf_to_pngs
@@ -244,20 +247,135 @@ def _active_worksheet_xml(data: bytes, selected: bool) -> bytes:
     return (text[:data_match.start()] + views + text[data_match.start():]).encode("utf-8")
 
 
-def _write_active_copy(source: Path, target: Path, workbook, selected_index: int) -> None:
+def _worksheet_paths(source: Path, workbook) -> dict[str, int]:
+    with zipfile.ZipFile(source) as archive:
+        workbook_root = ET.fromstring(archive.read("xl/workbook.xml"))
+        relationships_root = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+    relationships = {
+        relationship.attrib["Id"]: relationship.attrib["Target"]
+        for relationship in relationships_root
+        if relationship.attrib.get("Id") and relationship.attrib.get("Target")
+    }
+    result = {}
+    for index, sheet in enumerate(element for element in workbook_root.iter() if element.tag.rsplit("}", 1)[-1] == "sheet"):
+        relationship_id = next(
+            (value for key, value in sheet.attrib.items() if key.rsplit("}", 1)[-1] == "id"),
+            None,
+        )
+        target = relationships.get(relationship_id)
+        if not target:
+            continue
+        path = target.lstrip("/") if target.startswith("/") else str(Path("xl") / target)
+        result[str(Path(path))] = index
+    return result
+
+
+def _write_active_copy(
+    source: Path,
+    target: Path,
+    workbook,
+    selected_index: int,
+    suppress_charts: bool = False,
+) -> None:
     with zipfile.ZipFile(source) as archive:
         entries = [(info, archive.read(info.filename)) for info in archive.infolist()]
-    worksheet_paths = {
-        worksheet.path.lstrip("/"): index
-        for index, worksheet in enumerate(workbook.worksheets)
-    }
+    worksheet_paths = _worksheet_paths(source, workbook)
     with zipfile.ZipFile(target, "w") as output:
         for info, data in entries:
             if info.filename == "xl/workbook.xml":
                 data = _active_workbook_xml(data, selected_index)
             elif info.filename in worksheet_paths:
-                data = _active_worksheet_xml(data, worksheet_paths[info.filename] == selected_index)
+                is_selected = worksheet_paths[info.filename] == selected_index
+                data = _active_worksheet_xml(data, is_selected)
+                if suppress_charts and is_selected:
+                    text = data.decode("utf-8")
+                    text = re.sub(r"<(?:\w+:)?drawing\b[^>]*/>", "", text)
+                    text = re.sub(r"<(?:\w+:)?drawing\b[^>]*>.*?</(?:\w+:)?drawing>", "", text, flags=re.DOTALL)
+                    data = text.encode("utf-8")
             output.writestr(info, data)
+
+
+def _cached_text(value) -> tuple[str, str | None]:
+    if value is None:
+        raise ValueError("Формула не вернула значение после пересчёта")
+    if isinstance(value, bool):
+        return ("1" if value else "0"), "b"
+    if isinstance(value, (int, float)):
+        return format(value, ".15g"), None
+    if isinstance(value, str):
+        return escape(value), ("e" if value.startswith("#") else "str")
+    raise ValueError(f"Неподдерживаемое значение формулы: {type(value).__name__}")
+
+
+def _inject_cell_value(xml: str, coordinate: str, value) -> str:
+    pattern = re.compile(
+        rf'<((?:\w+:)?)c\b(?=[^>]*\br="{re.escape(coordinate)}")[^>]*>.*?</\1c>',
+        re.DOTALL,
+    )
+    match = pattern.search(xml)
+    if not match:
+        raise ValueError(f"Не найдена XML-ячейка {coordinate}")
+    element = match.group(0)
+    text, cell_type = _cached_text(value)
+    start_end = element.index(">") + 1
+    start = element[:start_end]
+    if cell_type:
+        if re.search(r'\bt="[^"]*"', start):
+            start = re.sub(r'\bt="[^"]*"', f't="{cell_type}"', start)
+        else:
+            start = start[:-1] + f' t="{cell_type}">'
+    body = element[start_end:-len(f"</{match.group(1)}c>")]
+    body = re.sub(r"<(?:\w+:)?v\b[^>]*>.*?</(?:\w+:)?v>", "", body, flags=re.DOTALL)
+    prefix = match.group(1)
+    body += f"<{prefix}v>{text}</{prefix}v>"
+    updated = start + body + f"</{prefix}c>"
+    return xml[:match.start()] + updated + xml[match.end():]
+
+
+def prepare_render_source(source: Path, directory: Path) -> tuple[Path, int]:
+    from example.checks.functional.xlsx._xlsx_helpers import copy_for_mutation, recalculate_file
+
+    formulas = load_xlsx(source, data_only=False)
+    cached = load_xlsx(source, data_only=True)
+    try:
+        missing = [
+            (worksheet.title, cell.coordinate)
+            for worksheet in formulas.worksheets
+            for row in worksheet.iter_rows()
+            for cell in row
+            if cell.data_type == "f" and cached[worksheet.title][cell.coordinate].value is None
+        ]
+    finally:
+        cached.close()
+        formulas.close()
+    if not missing:
+        return source, 0
+    canonical = copy_for_mutation(source, directory / "canonical")
+    recalculated = recalculate_file(canonical, directory / "recalculated")
+    values = load_xlsx(recalculated, data_only=True)
+    original = load_xlsx(source, data_only=False)
+    target = directory / "render-with-cache.xlsx"
+    try:
+        with zipfile.ZipFile(source) as archive:
+            entries = [(info, archive.read(info.filename)) for info in archive.infolist()]
+        paths = {
+            path: original.worksheets[index].title
+            for path, index in _worksheet_paths(source, original).items()
+        }
+        with zipfile.ZipFile(target, "w") as output:
+            for info, data in entries:
+                sheet_name = paths.get(info.filename)
+                if sheet_name:
+                    text = data.decode("utf-8")
+                    for title, coordinate in missing:
+                        if title == sheet_name:
+                            text = _inject_cell_value(text, coordinate, values[title][coordinate].value)
+                    data = text.encode("utf-8")
+                output.writestr(info, data)
+    finally:
+        original.close()
+        values.close()
+    return target, len(missing)
 
 
 def _validate_pdf_text(workbook_path: Path, pdf: Path, sheet_name: str) -> None:
@@ -295,32 +413,83 @@ def _validate_pdf_text(workbook_path: Path, pdf: Path, sheet_name: str) -> None:
         )
 
 
+def _empty_render_page(path: Path) -> bool:
+    if _is_blank_png(path):
+        return True
+    image = Image.open(path).convert("L")
+    histogram = image.histogram()
+    ink_ratio = sum(histogram[:250]) / (image.width * image.height)
+    return ink_ratio < 0.001
+
+
 def render_xlsx(file_path, output_dir, dpi=150):
     source = Path(file_path).resolve()
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     _clear_render_pngs(output)
-    workbook = load_xlsx(source, data_only=False)
-    selected = [
-        (index, worksheet.title)
-        for index, worksheet in enumerate(workbook.worksheets)
-        if worksheet.sheet_state == "visible"
-        and any(cell.value is not None for row in worksheet.iter_rows() for cell in row)
-    ]
-    if not selected:
-        workbook.close()
-        return {"correct": False, "photos_path": [], "warnings": ["Нет видимых листов"], "renderer": "r7"}
     warnings = []
+    errors = []
     with tempfile.TemporaryDirectory(prefix="r7_xlsx_render_") as directory:
         temporary = Path(directory)
+        workbook = load_xlsx(source, data_only=False)
+        selected = [
+            (index, worksheet.title)
+            for index, worksheet in enumerate(workbook.worksheets)
+            if worksheet.sheet_state == "visible"
+            and any(cell.value is not None for row in worksheet.iter_rows() for cell in row)
+        ]
+        if not selected:
+            workbook.close()
+            return {"correct": False, "photos_path": [], "warnings": ["Нет видимых листов"], "errors": ["Нет видимых данных"], "renderer": "r7"}
+        prepared_source, cached_count = prepare_render_source(source, temporary)
         pdfs = []
         try:
             for index, sheet_name in selected:
+                chart_count = len(workbook[sheet_name]._charts)
+                chart_missing = False
+                if chart_count:
+                    original_scratch = temporary / f"original-sheet-{index}.xlsx"
+                    original_pdf = temporary / f"original-sheet-{index}.pdf"
+                    _write_active_copy(source, original_scratch, workbook, index)
+                    convert_xlsx(original_scratch, original_pdf, warnings)
+                    original_photos = _pdf_to_pngs(
+                        original_pdf,
+                        temporary / f"original-sheet-{index}-pngs",
+                        dpi,
+                    )
+                    blank = [
+                        page_index + 1
+                        for page_index, path in enumerate(original_photos)
+                        if _empty_render_page(path)
+                    ]
+                    if blank:
+                        chart_missing = True
+                        errors.append(
+                            f"R7 оригинал, лист {sheet_name!r}: пустые страницы {blank}; графиков: {chart_count}"
+                        )
                 scratch = temporary / f"sheet-{index}.xlsx"
                 pdf = temporary / f"sheet-{index}.pdf"
-                _write_active_copy(source, scratch, workbook, index)
+                _write_active_copy(
+                    prepared_source,
+                    scratch,
+                    workbook,
+                    index,
+                    suppress_charts=chart_missing,
+                )
                 convert_xlsx(scratch, pdf, warnings)
                 _validate_pdf_text(scratch, pdf, sheet_name)
+                sheet_photos = _pdf_to_pngs(pdf, temporary / f"sheet-{index}-pngs", dpi)
+                blank = [
+                    page_index + 1
+                    for page_index, path in enumerate(sheet_photos)
+                    if _empty_render_page(path)
+                ]
+                if blank and not chart_count:
+                    errors.append(f"R7 лист {sheet_name!r}: пустые страницы {blank}")
+                elif blank and not chart_missing:
+                    errors.append(
+                        f"R7 обработанная копия, лист {sheet_name!r}: пустые страницы {blank}; графиков: {chart_count}"
+                    )
                 pdfs.append(pdf)
         finally:
             workbook.close()
@@ -342,14 +511,13 @@ def render_xlsx(file_path, output_dir, dpi=150):
             if result.returncode != 0 or not merged.is_file():
                 raise RuntimeError(f"pdfunite не объединил листы: {(result.stderr or result.stdout).strip()}")
         photos = _pdf_to_pngs(merged, output, dpi)
-    blank = [path.name for path in photos if _is_blank_png(path)]
-    if blank:
-        raise RuntimeError(f"R7 создал пустые страницы: {blank}")
     return {
         "correct": bool(photos),
         "photos_path": [str(path) for path in photos],
         "warnings": warnings,
+        "errors": errors,
         "renderer": "r7",
         "pdf_path": str(merged),
         "sheets": [name for _, name in selected],
+        "cached_values_written": cached_count,
     }

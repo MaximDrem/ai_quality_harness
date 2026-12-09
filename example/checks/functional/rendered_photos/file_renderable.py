@@ -14,4 +14,7 @@ def run(check, artifacts, user_phrase=None, context=None):
     if failed:
         names = ", ".join(Path(artifact.path).name if artifact.path else artifact.name for artifact in failed)
         return unavailable(check, f"Файлы не удалось отрендерить: {names}", artifacts, user_phrase)
+    errors = [error for artifact in artifacts for error in artifact.render_errors]
+    if errors:
+        return unavailable(check, "; ".join(errors), artifacts, user_phrase)
     return ok(check, f"Все артефакты отрендерены: {len(artifacts)}", artifacts, user_phrase)

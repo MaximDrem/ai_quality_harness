@@ -191,6 +191,27 @@ async def map_xlsx_layout(
     )
 
 
+async def select_artifact_path(
+    final_message: str,
+    user_instruction: Optional[str],
+    candidates: list[str],
+) -> str:
+    if not candidates:
+        raise ValueError("Список кандидатов пуст")
+    profile = get_llm_profile("artifact_selection")
+    prompt = profile.build_selection_prompt(final_message, user_instruction, candidates)
+    result = await _ainvoke_judge(
+        [("system", profile.SYSTEM_PROMPT), ("human", prompt)],
+        "artifact_selection",
+        "ArtifactSelectionResult",
+    )
+    if not result.found:
+        raise ValueError("В финальном сообщении не найден готовый результат")
+    if result.selected_path not in candidates:
+        raise ValueError(f"LLM выбрала путь вне списка кандидатов: {result.selected_path!r}")
+    return result.selected_path
+
+
 async def judge_images(
     image_paths: Sequence[str | Path],
     user_instruction: Optional[str],

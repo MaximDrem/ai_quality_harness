@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import io
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from example.artifacts import ArtifactCollector, validation_context
 from example.evaluate import _missing_artifact_results
@@ -278,7 +282,7 @@ class ArtifactTests(unittest.TestCase):
             self.assertEqual(context.paths(["final"]), [str(second)])
             self.assertIn(str(second), context.select(["final_message"])[0].text)
 
-    def test_last_explicit_same_name_path_selects_root_final_only(self):
+    def test_llm_selects_root_final_with_same_name_source(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             final = work / "US02.xlsx"
@@ -300,7 +304,41 @@ class ArtifactTests(unittest.TestCase):
             )
             result = SimpleNamespace(artifacts=[], events=[part, updated])
             case = TestCase(id="US02-02", user_phrase="test", skill="demo", artifact_type=".xlsx")
-            context = ArtifactCollector(case, work).finalize(result, [])
+            collector = ArtifactCollector(case, work)
+            with patch("example.judge.client.select_artifact_path", AsyncMock(return_value="US02.xlsx")):
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    asyncio.run(collector.resolve_final_selection(result))
+                context = collector.finalize(result, [])
+            self.assertEqual(context.paths(["final"]), [str(final)])
+            self.assertIn("несколько артефактов", output.getvalue())
+            self.assertIn("LLM выбор артефакта: US02.xlsx", output.getvalue())
+
+    def test_llm_does_not_select_original_mentioned_last(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            final = work / "US02.xlsx"
+            original = work / "US02_original.xlsx"
+            final.write_bytes(b"final")
+            original.write_bytes(b"original")
+            text = (
+                f"Файлы:\n- `{final}` — исправленная копия\n"
+                f"- `{original}` — исходник (не изменён)"
+            )
+            part = SimpleNamespace(
+                type="message.part.updated",
+                properties={"part": {"type": "text", "messageID": "message", "text": text}},
+            )
+            updated = SimpleNamespace(
+                type="message.updated",
+                properties={"info": {"id": "message", "role": "assistant", "finish": "stop", "time": {"completed": 1}}},
+            )
+            result = SimpleNamespace(artifacts=[], events=[part, updated])
+            case = TestCase(id="US02-02", user_phrase="test", skill="demo", artifact_type=".xlsx")
+            collector = ArtifactCollector(case, work)
+            with patch("example.judge.client.select_artifact_path", AsyncMock(return_value="US02.xlsx")):
+                asyncio.run(collector.resolve_final_selection(result))
+            context = collector.finalize(result, [])
             self.assertEqual(context.paths(["final"]), [str(final)])
 
     def test_ambiguous_fallback_final_is_rejected(self):
@@ -371,6 +409,14 @@ class ArtifactTests(unittest.TestCase):
         result = file_renderable(Check(text="render", kind="function"), [first, second])
         self.assertFalse(result.success)
         self.assertIn("second.pptx", result.reason)
+
+    def test_render_errors_fail_even_when_photos_exist(self):
+        artifact = CollectedArtifact(path="/tmp/result.xlsx", role="final", name="workbook")
+        artifact.rendered_photos = ["page-1.png"]
+        artifact.render_errors = ["R7 лист 'Итоги': пустые страницы [3]; графиков: 1"]
+        result = file_renderable(Check(text="render", kind="function"), [artifact])
+        self.assertFalse(result.success)
+        self.assertIn("графиков", result.reason)
 
 
 if __name__ == "__main__":

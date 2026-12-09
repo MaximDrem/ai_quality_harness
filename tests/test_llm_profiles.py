@@ -26,7 +26,7 @@ from example.cases import build_check_list, load_test_cases
 from example.checks.functional.xlsx._xlsx_helpers import find_summary
 from example.checks.functional.xlsx.layout_resolver import prepare_xlsx_layouts
 from example.checks.llm import clear_llm_profile_cache, get_llm_profile
-from example.judge.client import judge_text, map_xlsx_layout
+from example.judge.client import judge_text, map_xlsx_layout, select_artifact_path
 from example.judge.runner import run_judge
 from example.models import Artifact, ArtifactContext, Check, TestCase
 from example.processors import get_processor
@@ -95,6 +95,13 @@ class LlmProfileTests(unittest.TestCase):
         options = next(check.options for check in case.check_list if (check.handler or "").endswith("/summary_structure"))
         layout = find_summary(source, final, options)
         self.assertEqual(len(layout.group_rows), 6)
+
+    def test_artifact_selection_uses_structured_schema_and_validates_path(self):
+        verdict = SimpleNamespace(found=True, selected_path="US02.xlsx")
+        with patch("example.judge.client._ainvoke_judge", AsyncMock(return_value=verdict)) as invoke:
+            result = asyncio.run(select_artifact_path("message", None, ["US02.xlsx", "US02_original.xlsx"]))
+        self.assertEqual(result, "US02.xlsx")
+        self.assertEqual(invoke.await_args.args[1:], ("artifact_selection", "ArtifactSelectionResult"))
 
     def test_custom_profile_is_loaded_without_runner_changes(self):
         with tempfile.TemporaryDirectory() as directory:
