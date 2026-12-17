@@ -189,7 +189,7 @@ class ArtifactCollector:
     ) -> List[Path]:
         explicit_matches = [path for path in explicit if _matches(spec, path, self.work_dir)]
         if explicit_matches:
-            if len(explicit_matches) > 1:
+            if len(explicit_matches) > 1 and not allow_multiple:
                 raise ValueError(f"Явные финальные пути артефакта {spec.name!r} неоднозначны")
             return explicit_matches
         matches = [path for path in fallback if _matches(spec, path, self.work_dir)]

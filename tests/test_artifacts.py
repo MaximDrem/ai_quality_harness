@@ -63,11 +63,12 @@ class ArtifactTests(unittest.TestCase):
             skill="sample_scenario",
             artifact_type=".md",
         )
-        collector = ArtifactCollector(case, Path("/tmp"))
-        context = collector.finalize(SimpleNamespace(artifacts=[]), [])
-        missing = _missing_artifact_results(case, context)
-        self.assertEqual(len(missing), 1)
-        self.assertIn("final", missing[0].reason)
+        with tempfile.TemporaryDirectory() as directory:
+            collector = ArtifactCollector(case, Path(directory))
+            context = collector.finalize(SimpleNamespace(artifacts=[]), [])
+            missing = _missing_artifact_results(case, context)
+            self.assertEqual(len(missing), 1)
+            self.assertIn("final", missing[0].reason)
 
     def test_validation_context_and_plain_text_extraction(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -351,6 +352,36 @@ class ArtifactTests(unittest.TestCase):
             case = TestCase(id="ambiguous", user_phrase="test", skill="demo", artifact_type=".xlsx")
             with self.assertRaisesRegex(ValueError, "неоднозначен"):
                 ArtifactCollector(case, work).finalize(SimpleNamespace(artifacts=[], events=[]), [])
+
+    def test_has_final_tolerates_ambiguous_explicit_final_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            final = work / "US02.xlsx"
+            original = work / "US02_исходник.xlsx"
+            final.write_bytes(b"final")
+            original.write_bytes(b"original")
+            text = f"Исходник сохранён: `{original}`\nРезультат: `{final}`"
+            part = SimpleNamespace(
+                type="message.part.updated",
+                properties={"part": {"type": "text", "messageID": "message", "text": text}},
+            )
+            updated = SimpleNamespace(
+                type="message.updated",
+                properties={"info": {"id": "message", "role": "assistant", "finish": "stop", "time": {"completed": 1}}},
+            )
+            result = SimpleNamespace(artifacts=[], events=[part, updated])
+            case = TestCase(
+                id="US02-02",
+                user_phrase="test",
+                skill="demo",
+                artifact_type=".xlsx",
+                artifacts=[
+                    ArtifactSpec(name="workbook", artifact_type=".xlsx", is_final_result=True, required=True)
+                ],
+            )
+            self.assertTrue(ArtifactCollector(case, work).has_final(result, []))
+            with self.assertRaisesRegex(ValueError, "Явные финальные пути"):
+                ArtifactCollector(case, work).finalize(result, [])
 
     def test_final_message_can_be_the_only_required_artifact(self):
         part = SimpleNamespace(
