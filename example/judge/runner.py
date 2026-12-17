@@ -14,6 +14,7 @@ import json
 import re
 from typing import List, Optional, Tuple
 
+from ..checks.llm import get_llm_profile
 from ..config import JUDGE_TEXT_MAX_CHARS
 from ..models import Artifact, ArtifactContext, Check, CheckResult, TestCase
 from .client import JUDGE_MAX_CONCURRENCY, judge_images, judge_text
@@ -272,7 +273,21 @@ async def _judge_one(
                 scenario=scenario,
             )
         else:
-            result = await _judge_text(check, user_instruction, selected, semaphore, scenario=scenario)
+            profile = get_llm_profile(scenario)
+            build_scoped_input = getattr(profile, "build_scoped_input", None)
+            if build_scoped_input is not None and "scope" in check.options:
+                scoped_text, scoped_source = build_scoped_input(selected, check.options)
+                result = await _judge_text(
+                    check,
+                    user_instruction,
+                    selected,
+                    semaphore,
+                    text_override=scoped_text,
+                    source_override=scoped_source,
+                    scenario=scenario,
+                )
+            else:
+                result = await _judge_text(check, user_instruction, selected, semaphore, scenario=scenario)
         return _attach_result(check, result, selected, attribute)
     except Exception as error:
         result = _judger_error_result(check, f"ошибка судьи: {error}")

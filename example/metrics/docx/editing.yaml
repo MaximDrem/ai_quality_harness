@@ -1,0 +1,23 @@
+id: editing
+phase: common
+checks:
+  - kind: function
+    metric: M-04 / Сохранность при редактировании
+    user_phrase: false
+    handler: path/source_unmodified
+    artifacts: [source, document]
+    text: Исходный DOCX не перезаписан
+  - kind: function
+    metric: M-01А / Следование инструкции
+    user_phrase: false
+    handler: docx/raw_structure/requested_edit
+    artifacts: [source, document]
+    text: Выполнена только запрошенная правка
+  - kind: function
+    metric: M-04 / Сохранность при редактировании
+    user_phrase: false
+    handler: docx/raw_structure/document_preservation
+    artifacts: [source, document]
+    text: Вне разрешённой области документ и два комментария Word сохранены
+    options:
+      expected_comments: 2

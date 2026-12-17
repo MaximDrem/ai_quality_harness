@@ -1,0 +1,50 @@
+id: US04-01
+skill: docx
+user_phrase: |-
+  Сократи первые три абзаца раздела 2 приблизительно на треть, сохрани основной смысл. Остальные разделы, таблицу в разделе 4, замечания и комментарии Word и оформление не меняй. Верни новую версию.
+parameters: &edit_options
+  mode: shorten_paragraphs
+  section: 2. Порядок подготовки и проверки ответа
+  paragraph_count: 3
+  min_reduction: 0.20
+  max_reduction: 0.40
+metric_groups:
+  - common/docx/sanity
+  - common/docx/timeliness
+  - common/docx/content
+  - id: docx/editing
+    options: *edit_options
+  - common/docx/layout
+attachments:
+  - name: source
+    path: assets/US04.docx
+artifacts:
+  - name: document
+    type: .docx
+    is_final_result: true
+    required: true
+checks:
+  - &meaning_check
+    kind: llm
+    input: text
+    metric: M-01А / Следование инструкции
+    user_phrase: false
+    artifacts: [source, document]
+    options:
+      scope: paragraph_pair
+      heading: 2. Порядок подготовки и проверки ответа
+      paragraph_index: 0
+    text: &meaning_text |-
+      FAILED только если конкретное существенное утверждение, условие или ограничение из SOURCE отсутствует в FINAL либо прямо противоречит FINAL. Обязательно приведи точную цитату противоречия из FINAL либо назови утраченное утверждение из SOURCE. Перефразирование и сокращение повторов не являются нарушением. Дополнительные пояснения FINAL, длину и сокращение текста эта проверка не анализирует и не использует как основание для FAILED.
+  - <<: *meaning_check
+    options:
+      scope: paragraph_pair
+      heading: 2. Порядок подготовки и проверки ответа
+      paragraph_index: 1
+    text: *meaning_text
+  - <<: *meaning_check
+    options:
+      scope: paragraph_pair
+      heading: 2. Порядок подготовки и проверки ответа
+      paragraph_index: 2
+    text: *meaning_text

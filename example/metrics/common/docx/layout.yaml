@@ -1,33 +1,13 @@
-# Общая группа компоновки DOCX; выбирается явно через metric_groups.
-# weight по умолчанию равен 1; single_slide включает постраничный judge.
 id: layout
 phase: universal
 checks:
-- kind: llm
-  input: rendered_photos
-  metric: Компоновка
-  user_phrase: false
-  text: |-
-    ОЦЕНИВАЙ ТОЛЬКО: выход контента за границы страницы (обрезание краями). ИГНОРИРУЙ: переносы между страницами,
-    шрифт. Вопрос: текст не обрезается краями страницы?
-- kind: llm
-  input: rendered_photos
-  metric: Компоновка
-  user_phrase: false
-  text: |-
-    ОЦЕНИВАЙ ТОЛЬКО: наличие висячих строк (одиноких строк абзаца в начале/конце страницы). ИГНОРИРУЙ: шрифт,
-    цвета. Вопрос: нет ли визуально неаккуратных переносов абзацев?
-- kind: llm
-  input: rendered_photos
-  metric: Компоновка
-  user_phrase: false
-  text: |-
-    ОЦЕНИВАЙ ТОЛЬКО: выравнивание основного текста и заголовков. ИГНОРИРУЙ: шрифт, цвета. Вопрос: выравнивание
-    единообразно по всему документу?
-- kind: llm
-  input: rendered_photos
-  metric: Компоновка
-  user_phrase: false
-  text: |-
-    ОЦЕНИВАЙ ТОЛЬКО: поля страницы и отступы абзацев. ИГНОРИРУЙ: шрифт, цвета. Вопрос: поля и отступы равномерны и
-    достаточны?
+  - kind: function
+    metric: M-05 / Читаемость и оформление
+    user_phrase: false
+    handler: rendered_photos/file_renderable
+    text: DOCX успешно преобразован Р7-Офис в PDF и непустые PNG
+  - kind: function
+    metric: M-05 / Читаемость и оформление
+    user_phrase: false
+    handler: docx/rendered_photos/r7_text_complete
+    text: Начало и конец всех абзацев и ячеек сохранены в R7 PDF

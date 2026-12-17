@@ -1,0 +1,23 @@
+id: US04-02
+skill: docx
+user_phrase: |-
+  В документе замени только заголовок раздела 2 на «2. Подготовка запроса и проверка результата». Не меняй текст этого раздела и остальные элементы документа, включая комментарии Word. Верни новую версию.
+parameters: &edit_options
+  mode: replace_heading
+  old_heading: 2. Порядок подготовки и проверки ответа
+  new_heading: 2. Подготовка запроса и проверка результата
+metric_groups:
+  - common/docx/sanity
+  - common/docx/timeliness
+  - common/docx/content
+  - id: docx/editing
+    options: *edit_options
+  - common/docx/layout
+attachments:
+  - name: source
+    path: assets/US04.docx
+artifacts:
+  - name: document
+    type: .docx
+    is_final_result: true
+    required: true

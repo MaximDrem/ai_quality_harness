@@ -1,0 +1,13 @@
+id: content
+phase: common
+checks:
+  - kind: function
+    metric: M-01А / Следование инструкции
+    user_phrase: false
+    handler: docx/raw_structure/visible_content_present
+    text: Документ содержит видимые непустые данные
+  - kind: function
+    metric: M-01А / Следование инструкции
+    user_phrase: false
+    handler: docx/raw_structure/revision_policy
+    text: Новые отслеживаемые исправления отсутствуют

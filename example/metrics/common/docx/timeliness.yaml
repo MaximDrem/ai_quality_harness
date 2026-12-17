@@ -1,0 +1,10 @@
+id: timeliness
+phase: common
+checks:
+  - kind: function
+    metric: M-06 / Выполнение в срок
+    user_phrase: false
+    handler: path/on_time
+    text: Проверенный файл выдан не более чем за 120 секунд
+    options:
+      max_seconds: 120

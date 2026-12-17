@@ -1,0 +1,29 @@
+id: template_report
+phase: common
+checks:
+  - kind: function
+    metric: M-01А / Следование инструкции
+    user_phrase: false
+    handler: docx/raw_structure/document_structure
+    text: Разделы и таблицы отчёта соответствуют запросу и образцу
+  - kind: function
+    metric: M-02 / Точность данных
+    user_phrase: false
+    handler: docx/raw_structure/required_content
+    text: Все показатели и подтверждённые сведения перенесены из источника
+  - kind: function
+    metric: M-02 / Точность данных
+    user_phrase: false
+    handler: docx/raw_structure/table_content
+    text: Все три действия со сроками и ответственными перенесены верно
+  - kind: function
+    metric: M-01А / Следование инструкции
+    user_phrase: false
+    handler: docx/raw_structure/forbidden_content
+    text: Заполнители и служебные инструкции образца удалены
+  - kind: function
+    metric: M-05 / Читаемость и оформление
+    user_phrase: false
+    handler: docx/raw_structure/template_fidelity
+    artifacts: [template, document]
+    text: Структура и оформление образца сохранены

@@ -91,6 +91,20 @@ checks:
 - M3 для `US01-01-08` — `template_media` сравнивает SHA-256 всех файлов `ppt/media/*` финала с медиа шаблона и отклоняет любые посторонние изображения;
 - M5 — `pptx/raw_structure/forbidden_slide_text`, `forbidden_metadata` и `forbidden_links` заданы индивидуально в YAML каждого кейса и сканируют слайды/заметки, метаданные и видимые ссылки на специфичные для шаблона запрещённые фразы/паттерны.
 
+## Сценарий docx
+
+Сценарий `docx` содержит шесть кейсов БТ: US03-01/02, US04-01/02 и US08-01/02. Исходные документы находятся в `example/data/docx/assets/`, эталонные fixtures — в `tests/fixtures/docx/`.
+
+- OOXML-процессор извлекает порядок блоков, стили, списки, таблицы, секции, комментарии, колонтитулы, media и ревизии.
+- Рендер выполняется только через R7 `x2t`: DOCX → PDF → PNG; LibreOffice не используется.
+- VLM-проверок в чек-листах нет. Содержимое, сохранность и оформление проверяются функционально по OOXML и тексту R7 PDF.
+- Текстовый judge используется только для сохранения смысла сокращения и соответствия фактов источнику. Для US04-01 каждая проверка получает одну пару абзацев.
+
+```bash
+PYTHONPATH=. .venv/bin/python -m example.run_test_agent \
+  --scenario docx --case US03-01 --validate /path/to/US03-01.docx
+```
+
 ## Профиль judge
 
 Промпты и structured output выбираются по `--scenario`. Текущий профиль находится в `checks/llm/presentation/`; `presentations` и `presentation_clone` переиспользуют его. Новый сценарий добавляет `checks/llm/<scenario>/__init__.py` с `SYSTEM_PROMPT`, `build_text_prompt`, `build_vision_prompt` и `JudgeResult`. Изменять runner не требуется.

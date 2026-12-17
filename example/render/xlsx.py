@@ -156,7 +156,7 @@ def _params_xml(source: Path, target: Path, fonts: Path) -> str:
     )
 
 
-def convert_xlsx(source, target, warnings: list[str] | None = None) -> Path:
+def convert_r7(source, target, warnings: list[str] | None = None) -> Path:
     source_path = Path(source).resolve()
     target_path = Path(target).resolve()
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -182,6 +182,10 @@ def convert_xlsx(source, target, warnings: list[str] | None = None) -> Path:
         details = (result.stderr or result.stdout).strip()
         raise RuntimeError(f"R7 x2t не создал {target_path.suffix}: {details}")
     return target_path
+
+
+def convert_xlsx(source, target, warnings: list[str] | None = None) -> Path:
+    return convert_r7(source, target, warnings)
 
 
 def _set_attribute(xml: str, tag: str, name: str, value: str) -> str:
