@@ -702,7 +702,7 @@ class XlsxReferenceTests(unittest.TestCase):
             )
             self.assertFalse(result.success)
 
-    def test_on_time_verdicts_and_verified_file_gate(self):
+    def test_on_time_verdicts_and_optional_verified_file_gate(self):
         final = make_artifact(FIXTURES / "US01-01.xlsx", "final", "workbook")
         check = Check(
             text="on time",
@@ -720,6 +720,12 @@ class XlsxReferenceTests(unittest.TestCase):
             timing,
         ])
         self.assertTrue(timing.success)
+        _require_verified_file_for_on_time([
+            CheckResult(check=quality_check, success=False),
+            timing,
+        ])
+        self.assertTrue(timing.success)
+        timing.check.options["require_quality_pass"] = True
         _require_verified_file_for_on_time([
             CheckResult(check=quality_check, success=False),
             timing,

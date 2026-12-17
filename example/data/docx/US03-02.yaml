@@ -11,7 +11,7 @@ parameters: &protocol_options
     - header: [Поручение, Ответственный, Срок]
       rows: 7
       columns: 3
-  list_sections:
+  item_sections:
     Согласованные решения: 5
     Вопросы без решения: 3
   header: [Поручение, Ответственный, Срок]

@@ -67,6 +67,8 @@ def _require_verified_file_for_on_time(results: List[CheckResult]) -> None:
     for result in results:
         if result.check.handler != "path/on_time" or not result.success:
             continue
+        if not result.check.options.get("require_quality_pass"):
+            continue
         if any(not item.success for item in quality):
             result.success = False
             result.reason += "; файл не прошёл обязательные проверки"

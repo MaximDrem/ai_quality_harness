@@ -45,6 +45,19 @@ def run(check, artifacts, user_phrase=None, context=None):
             ]
             if len(content) != int(expected_count):
                 raise ValueError(f"Раздел {heading!r}: пунктов списка Word {len(content)}, ожидалось {expected_count}")
+        for heading, expected_count in options.get("item_sections", {}).items():
+            actual_heading = matched_section_title(matched, heading)
+            blocks = section_blocks(structure, actual_heading)
+            list_count = sum(
+                1 for block in blocks
+                if block.kind == "paragraph" and normalize_text(block.data["text"]) and block.data["list_item"]
+            )
+            table_count = sum(max(0, len(block.data["rows"]) - 1) for block in blocks if block.kind == "table")
+            if list_count and table_count:
+                raise ValueError(f"Раздел {heading!r}: пункты продублированы списком и таблицей")
+            actual = list_count or table_count
+            if actual != int(expected_count):
+                raise ValueError(f"Раздел {heading!r}: нативных пунктов {actual}, ожидалось {expected_count}")
         for heading, expected_count in options.get("section_paragraphs", {}).items():
             actual_heading = matched_section_title(matched, heading)
             actual = len(section_paragraphs(structure, actual_heading))

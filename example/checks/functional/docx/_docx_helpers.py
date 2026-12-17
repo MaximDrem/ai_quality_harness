@@ -74,7 +74,7 @@ def match_sections(structure: DocxStructure, options):
     first_index = matched[0][1].data["index"]
     used = {id(block) for _, block in matched}
     extra = [block.data["text"] for block in headings if block.data["index"] > first_index and id(block) not in used]
-    if extra:
+    if extra and not options.get("allow_extra_sections"):
         raise ValueError(f"Дополнительные смысловые разделы: {extra}")
     titles = [block for block in headings if block.data["index"] < first_index and id(block) not in used]
     maximum = int(options.get("max_title_headings", 1))
