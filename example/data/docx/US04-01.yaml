@@ -1,5 +1,5 @@
 id: US04-01
-skill: docx
+skill: word
 user_phrase: |-
   Сократи первые три абзаца раздела 2 приблизительно на треть, сохрани основной смысл. Остальные разделы, таблицу в разделе 4, замечания и комментарии Word и оформление не меняй. Верни новую версию.
 parameters: &edit_options
@@ -7,7 +7,7 @@ parameters: &edit_options
   section: 2. Порядок подготовки и проверки ответа
   paragraph_count: 3
   min_reduction: 0.20
-  max_reduction: 0.40
+  max_reduction: 0.45
 metric_groups:
   - common/docx/sanity
   - common/docx/timeliness

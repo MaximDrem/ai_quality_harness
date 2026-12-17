@@ -41,6 +41,80 @@ def normalized_row(row) -> list[str]:
     return [normalize_text(cell) for cell in row]
 
 
+def section_specs(options):
+    values = options.get("sections") or options.get("headings") or []
+    result = []
+    for value in values:
+        if isinstance(value, str):
+            result.append({"title": value, "aliases": [value]})
+        else:
+            aliases = [value.get("title", "")] + list(value.get("aliases", []))
+            result.append({"title": value.get("title", ""), "aliases": aliases})
+    return result
+
+
+def match_sections(structure: DocxStructure, options):
+    specs = section_specs(options)
+    if not specs:
+        return []
+    headings = [block for block in paragraphs(structure) if block.data["heading"]]
+    matched = []
+    start = 0
+    for spec in specs:
+        aliases = {normalize_text(value).casefold() for value in spec["aliases"]}
+        candidates = [
+            block for block in headings
+            if block.data["index"] >= start and normalize_text(block.data["text"]).casefold() in aliases
+        ]
+        if len(candidates) != 1:
+            raise ValueError(f"Раздел {spec['title']!r}: найдено {len(candidates)}")
+        block = candidates[0]
+        matched.append((spec, block))
+        start = block.data["index"] + 1
+    first_index = matched[0][1].data["index"]
+    used = {id(block) for _, block in matched}
+    extra = [block.data["text"] for block in headings if block.data["index"] > first_index and id(block) not in used]
+    if extra:
+        raise ValueError(f"Дополнительные смысловые разделы: {extra}")
+    titles = [block for block in headings if block.data["index"] < first_index and id(block) not in used]
+    maximum = int(options.get("max_title_headings", 1))
+    if len(titles) > maximum:
+        raise ValueError(f"Заголовков перед первым разделом {len(titles)}, допустимо {maximum}")
+    return matched
+
+
+def matched_section_title(matched, requested):
+    expected = normalize_text(requested).casefold()
+    for spec, block in matched:
+        if any(normalize_text(value).casefold() == expected for value in spec["aliases"]):
+            return block.data["text"]
+    return requested
+
+
+def header_matches(actual, expected, options):
+    actual_values = normalized_row(actual)
+    expected_values = normalized_row(expected)
+    allow_number = bool(options.get("allow_number_column"))
+    if allow_number and actual_values and actual_values[0].casefold() == "№":
+        actual_values = actual_values[1:]
+    if len(actual_values) != len(expected_values):
+        return False
+    aliases = options.get("header_aliases", {})
+    for index, expected_value in enumerate(expected_values):
+        accepted = {expected_value.casefold()}
+        accepted.update(normalize_text(value).casefold() for value in aliases.get(expected_value, []))
+        if actual_values[index].casefold() not in accepted:
+            return False
+    return True
+
+
+def table_rows_without_optional_number(table, options):
+    rows = [normalized_row(row) for row in table.data["rows"]]
+    if not options.get("allow_number_column") or not rows or not rows[0] or rows[0][0].casefold() != "№":
+        return rows
+    return [row[1:] for row in rows]
+
+
 def paragraphs(structure: DocxStructure):
     return [block for block in structure.blocks if block.kind == "paragraph"]
 
@@ -94,10 +168,12 @@ def find_table(structure: DocxStructure, options):
         return candidates[index]
     expected_header = options.get("header")
     if expected_header:
-        expected = normalized_row(expected_header)
-        matches = [table for table in candidates if table.data["rows"] and normalized_row(table.data["rows"][0]) == expected]
+        matches = [
+            table for table in candidates
+            if table.data["rows"] and header_matches(table.data["rows"][0], expected_header, options)
+        ]
         if len(matches) != 1:
-            raise ValueError(f"Таблица с заголовком {expected}: найдено {len(matches)}")
+            raise ValueError(f"Таблица с заголовком {normalized_row(expected_header)}: найдено {len(matches)}")
         return matches[0]
     if len(candidates) != 1:
         raise ValueError(f"Нужно указать таблицу: найдено {len(candidates)}")

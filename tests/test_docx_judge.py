@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -145,6 +146,29 @@ class DocxJudgeScopeTests(unittest.TestCase):
         self.assertEqual(source_label, "scope=whole_documents; artifacts=2")
         with self.assertRaisesRegex(ValueError, "Неподдерживаемый scope"):
             build_scoped_input(selected, {"scope": "unknown"})
+
+
+class DocxSectionPairTests(unittest.TestCase):
+    def test_section_pairs_include_only_matching_source_and_final_sections(self):
+        from example.checks.processors import get_processor
+
+        root = Path(__file__).resolve().parents[1]
+        processor = get_processor("docx")
+        source = SimpleNamespace(name="source", role="source", path=str(root / "example/data/docx/assets/US03.docx"), structure_hints={})
+        final = SimpleNamespace(name="document", role="final", path=str(root / "tests/fixtures/docx/agent_results/US03-01.docx"), structure_hints={})
+        source.raw_structure = processor.build_raw_structure(source)
+        final.raw_structure = processor.build_raw_structure(final)
+        text, _ = build_scoped_input([source, final], {
+            "scope": "section_pairs",
+            "section_pairs": [
+                {"source": "Согласованные решения", "document": ["Решения", "Согласованные решения"]},
+                {"source": "Вопросы без решения", "document": ["Открытые вопросы", "Вопросы без решения"]},
+            ],
+        })
+        self.assertIn("Приоритет до следующего совещания", text)
+        self.assertIn("особо длинных документов", text)
+        self.assertNotIn("Составить список проблемных запросов", text)
+        self.assertNotIn("Пилот охватывает шесть подразделений", text)
 
 
 class DocxJudgeRunnerTests(unittest.TestCase):

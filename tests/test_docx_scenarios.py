@@ -16,6 +16,7 @@ from example.evaluate import case_for_validate
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "docx"
+AGENT_FIXTURES = FIXTURES / "agent_results"
 EXPECTED_IDS = ["US03-01", "US03-02", "US04-01", "US04-02", "US08-01", "US08-02"]
 
 
@@ -59,8 +60,9 @@ class DocxScenarioTests(unittest.TestCase):
         self.assertIn("docx", available_scenarios())
         cases = load_test_cases(scenario="docx")
         self.assertEqual([case.id for case in cases], EXPECTED_IDS)
-        self.assertEqual([len(build_check_list(case)) for case in cases], [11, 11, 13, 10, 13, 14])
+        self.assertEqual([len(build_check_list(case)) for case in cases], [12, 11, 13, 10, 14, 15])
         for case in cases:
+            self.assertEqual(case.skill, "word")
             checks = build_check_list(case)
             self.assertFalse(any(check.input == "rendered_photos" for check in checks))
             for check in checks:
@@ -87,6 +89,28 @@ class DocxScenarioTests(unittest.TestCase):
                         continue
                     result = run_functional_check(check, context)
                     self.assertTrue(result.success, f"{case_id} {check.handler}: {result.reason}")
+
+    def test_agent_results_have_only_justified_functional_failures(self):
+        expected_failures = {
+            "US03-01": set(),
+            "US03-02": set(),
+            "US04-01": set(),
+            "US04-02": set(),
+            "US08-01": {"docx/raw_structure/template_fidelity"},
+            "US08-02": {"docx/raw_structure/template_fidelity"},
+        }
+        for case_id in EXPECTED_IDS:
+            with self.subTest(case=case_id):
+                case = load_case(case_id)
+                context = make_context(case, AGENT_FIXTURES / f"{case_id}.docx")
+                actual_failures = set()
+                for check in case.check_list:
+                    if check.kind != "function":
+                        continue
+                    result = run_functional_check(check, context)
+                    if not result.success:
+                        actual_failures.add(check.handler)
+                self.assertEqual(actual_failures, expected_failures[case_id])
 
     def assert_negative(self, case_id, filename, replacements, handler, text_contains=None):
         case = load_case(case_id)

@@ -4,6 +4,7 @@ from example.checks._helpers import ok, unavailable
 from example.checks.functional.docx._docx_helpers import (
     canonical_part,
     named_artifact,
+    match_sections,
     normalize_text,
     paragraphs,
     structure_of,
@@ -16,10 +17,17 @@ def run(check, artifacts, user_phrase=None, context=None):
     try:
         template = structure_of(named_artifact(artifacts, check.options.get("template_name", "template")))
         final = structure_of(artifacts[-1])
-        expected = [normalize_text(block.data["text"]) for block in paragraphs(template) if block.data["heading"]]
-        actual = [normalize_text(block.data["text"]) for block in paragraphs(final) if block.data["heading"]]
-        if actual != expected:
-            raise ValueError(f"Разделы не совпадают с образцом: {actual} != {expected}")
+        template_headings = [block for block in paragraphs(template) if block.data["heading"]]
+        expected = [normalize_text(block.data["text"]) for block in template_headings]
+        matched = match_sections(final, {"headings": expected})
+        for before, (_, after) in zip(template_headings, matched):
+            if before.data["style_id"] != after.data["style_id"]:
+                raise ValueError(f"Изменился стиль раздела {after.data['text']!r}")
+        template_front = [block for block in paragraphs(template) if block.data["index"] < template_headings[0].data["index"] and normalize_text(block.data["text"])]
+        final_front = [block for block in paragraphs(final) if block.data["index"] < matched[0][1].data["index"] and normalize_text(block.data["text"])]
+        for before, after in zip(template_front, final_front):
+            if before.data["style_id"] != after.data["style_id"]:
+                raise ValueError("Изменился стиль названия или подзаголовка документа")
         if template.sections != final.sections:
             raise ValueError("Изменились размер страницы, ориентация, поля или настройки секций")
         for name in ("word/styles.xml", "word/numbering.xml"):

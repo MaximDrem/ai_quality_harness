@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from example.checks.functional.docx._docx_helpers import section_text, structure_of
+
 
 def _get(value: Any, key: str, default: Any = None) -> Any:
     if isinstance(value, Mapping):
@@ -98,8 +100,52 @@ def _whole_documents(selected: list[Any]) -> tuple[str, str]:
     return "\n\n".join(chunks), f"scope=whole_documents; artifacts={len(selected)}"
 
 
+def _aliases(value) -> list[str]:
+    return [value] if isinstance(value, str) else list(value)
+
+
+def _section_from_artifact(artifact, aliases, required=True):
+    for heading in aliases:
+        try:
+            return heading, section_text(structure_of(artifact), heading)
+        except ValueError:
+            continue
+    if required:
+        raise ValueError(f"{artifact.name}: ни один раздел не найден: {aliases}")
+    return None
+
+
+def _section_pairs(artifacts, options):
+    if len(artifacts) < 2:
+        raise ValueError("section_pairs требует source и финальный document")
+    final = artifacts[-1]
+    blocks = []
+    for pair in options.get("section_pairs", []):
+        source_aliases = _aliases(pair["source"])
+        final_aliases = _aliases(pair["document"])
+        source_matches = []
+        for artifact in artifacts[:-1]:
+            match = _section_from_artifact(artifact, source_aliases, required=False)
+            if match:
+                source_matches.append((artifact.name, *match))
+        if not source_matches:
+            raise ValueError(f"Разделы source не найдены: {source_aliases}")
+        final_heading, final_text = _section_from_artifact(final, final_aliases)
+        for source_name, source_heading, source_text in source_matches:
+            blocks.append(f"=== source {source_name}: {source_heading} ===\n{source_text}")
+        blocks.append(f"=== document: {final_heading} ===\n{final_text}")
+    if not blocks:
+        raise ValueError("section_pairs не содержит проверяемых разделов")
+    return (
+        "\n\n".join(blocks),
+        "Только парные разделы исходных и финальных DOCX; состав исходных данных указан в заголовках.",
+    )
+
+
 def build_scoped_input(selected: list[Any], options: dict) -> tuple[str, str]:
     scope = options.get("scope")
+    if scope == "section_pairs":
+        return _section_pairs(selected, options)
     if scope == "paragraph_pair":
         return _paragraph_pair(selected, options)
     if scope == "whole_documents":

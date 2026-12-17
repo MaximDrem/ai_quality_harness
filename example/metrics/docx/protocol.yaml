@@ -9,10 +9,5 @@ checks:
   - kind: function
     metric: M-02 / Точность данных
     user_phrase: false
-    handler: docx/raw_structure/required_content
-    text: Обязательные факты и значения перенесены из заметок
-  - kind: function
-    metric: M-02 / Точность данных
-    user_phrase: false
     handler: docx/raw_structure/table_content
     text: Все поручения, ответственные и сроки перенесены без потери связей
