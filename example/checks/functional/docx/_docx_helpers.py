@@ -78,7 +78,7 @@ def match_sections(structure: DocxStructure, options):
         raise ValueError(f"Дополнительные смысловые разделы: {extra}")
     titles = [block for block in headings if block.data["index"] < first_index and id(block) not in used]
     maximum = int(options.get("max_title_headings", 1))
-    if len(titles) > maximum:
+    if not options.get("allow_extra_sections") and len(titles) > maximum:
         raise ValueError(f"Заголовков перед первым разделом {len(titles)}, допустимо {maximum}")
     return matched
 
@@ -191,6 +191,11 @@ def _strip_volatile(element):
     return element
 
 
+def _mask_text_node(node):
+    node.text = ""
+    node.attrib.pop("{http://www.w3.org/XML/1998/namespace}space", None)
+
+
 def canonical_xml(element, mask_text: bool = False, strip_text_runs: bool = False) -> str:
     copied = copy.deepcopy(element)
     _strip_volatile(copied)
@@ -202,14 +207,14 @@ def canonical_xml(element, mask_text: bool = False, strip_text_runs: bool = Fals
         for run in list(copied.xpath(".//w:r", namespaces=NS)):
             if any(node.tag in keep for node in run.iter()):
                 for text in run.xpath(".//w:t", namespaces=NS):
-                    text.text = ""
+                    _mask_text_node(text)
                 continue
             parent = run.getparent()
             if parent is not None:
                 parent.remove(run)
     elif mask_text:
         for text in copied.xpath(".//w:t|.//w:delText", namespaces=NS):
-            text.text = ""
+            _mask_text_node(text)
     return etree.tostring(copied, method="c14n", with_comments=False).decode("utf-8")
 
 

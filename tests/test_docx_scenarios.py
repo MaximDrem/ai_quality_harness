@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "docx"
 AGENT_FIXTURES = FIXTURES / "agent_results"
 AGENT_FIXTURES_2 = FIXTURES / "agent_results_2"
+AGENT_FIXTURES_3 = FIXTURES / "agent_results_3"
 EXPECTED_IDS = ["US03-01", "US03-02", "US04-01", "US04-02", "US08-01", "US08-02"]
 
 
@@ -126,6 +127,28 @@ class DocxScenarioTests(unittest.TestCase):
             with self.subTest(case=case_id):
                 case = load_case(case_id)
                 context = make_context(case, AGENT_FIXTURES_2 / f"{case_id}.docx")
+                actual_failures = set()
+                for check in case.check_list:
+                    if check.kind != "function":
+                        continue
+                    result = run_functional_check(check, context)
+                    if not result.success:
+                        actual_failures.add(check.handler)
+                self.assertEqual(actual_failures, expected_failures[case_id])
+
+    def test_third_agent_results_cover_participants_and_xml_space(self):
+        expected_failures = {
+            "US03-01": set(),
+            "US03-02": set(),
+            "US04-01": set(),
+            "US04-02": set(),
+            "US08-01": {"docx/raw_structure/required_content"},
+            "US08-02": {"docx/raw_structure/template_fidelity"},
+        }
+        for case_id in EXPECTED_IDS:
+            with self.subTest(case=case_id):
+                case = load_case(case_id)
+                context = make_context(case, AGENT_FIXTURES_3 / f"{case_id}.docx")
                 actual_failures = set()
                 for check in case.check_list:
                     if check.kind != "function":

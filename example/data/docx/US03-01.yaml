@@ -5,7 +5,6 @@ user_phrase: |-
 parameters: &protocol_options
   allow_extra_sections: true
   sections:
-    - {title: Участники, aliases: [Участники, 'Дата, тема и участники', 'Дата и тема']}
     - {title: Подтверждённые показатели, aliases: [Подтверждённые показатели, Показатели]}
     - {title: Решения, aliases: [Решения, Согласованные решения]}
     - {title: Поручения, aliases: [Поручения]}
@@ -47,7 +46,7 @@ checks:
     metric: M-02 / Точность данных
     user_phrase: false
     handler: docx/raw_structure/required_content
-    text: Дата, тема и три обязательных показателя перенесены из заметок
+    text: Дата, тема, пять участников и три обязательных показателя перенесены из заметок
     options:
       required:
         - any_of: [20 октября 2026, 20.10.2026]
@@ -56,6 +55,11 @@ checks:
         - value: '12 400'
         - value: 87%
         - value: 8%
+        - value: М. Орлова
+        - value: Д. Власов
+        - value: Н. Соколова
+        - value: К. Ефремов
+        - value: А. Миронова
   - kind: llm
     input: text
     metric: M-02 / Точность данных
