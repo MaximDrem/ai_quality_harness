@@ -199,11 +199,15 @@ async def _judge_text(
             user_instruction=user_instruction,
             check_instruction=check.text,
             scenario=scenario,
+            schema_name=check.options.get("judge_schema", "JudgeResult"),
         )
+    reason = verdict.reason
+    if not _is_pass(verdict) and getattr(verdict, "document_quote", ""):
+        reason += f' Доказательство: document=«{verdict.document_quote}»; source=«{verdict.source_quote}».'
     return CheckResult(
         check=check,
         success=_is_pass(verdict),
-        reason=verdict.reason,
+        reason=reason,
         mode=check.mode,
         source=source_override or f"текст: {len(text)} симв.",
     )

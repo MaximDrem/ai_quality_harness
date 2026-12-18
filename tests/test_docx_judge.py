@@ -23,12 +23,15 @@ sys.modules.setdefault("langchain_core.messages", SimpleNamespace(HumanMessage=o
 
 from example.checks.llm import get_llm_profile
 from example.checks.llm.docx import (
+    GROUNDING_SYSTEM_PROMPT,
+    GroundingResult,
     JudgeResult,
     SYSTEM_PROMPT,
     build_scoped_input,
     build_text_prompt,
     build_vision_prompt,
 )
+from example.judge.client import _validate_grounding_result
 from example.judge.runner import _is_pass, run_judge
 from example.models import Artifact, ArtifactContext, Check, TestCase
 
@@ -44,6 +47,29 @@ class DocxJudgeSchemaTests(unittest.TestCase):
                 JudgeResult(success=value, reason="Короткая причина.")
         with self.assertRaises(ValidationError):
             JudgeResult(success="True", reason="x" * 301)
+
+    def test_grounding_schema_normalizes_pass_and_requires_failure_evidence(self):
+        passed = GroundingResult(
+            success="True",
+            reason="Нарушений нет",
+            document_quote="NO_MATCH",
+            source_quote="NO_MATCH",
+        )
+        self.assertEqual(passed.document_quote, "")
+        self.assertEqual(passed.source_quote, "")
+        with self.assertRaises(ValidationError):
+            GroundingResult(success="failed", reason="Нет доказательств")
+        failed = GroundingResult(
+            success="failed",
+            reason="Добавлено событие",
+            document_quote="И. Петров выполнит проверку",
+            source_quote="NO_MATCH",
+        )
+        _validate_grounding_result(failed, "=== document ===\nИ. Петров выполнит проверку")
+        with self.assertRaisesRegex(ValueError, "document_quote"):
+            _validate_grounding_result(failed, "=== document ===\nДругой текст")
+        self.assertIn("Пример PASS", GROUNDING_SYSTEM_PROMPT)
+        self.assertIn("риск", GROUNDING_SYSTEM_PROMPT)
 
     def test_prompt_targets_one_factor_and_disables_vision(self):
         self.assertIn("Одна проверка измеряет один фактор", SYSTEM_PROMPT)
@@ -204,6 +230,30 @@ class DocxJudgeRunnerTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertTrue(results[0].success)
         self.assertEqual(results[0].source, "scope=whole_documents; artifacts=2")
+
+    def test_runner_selects_grounding_schema_and_appends_evidence(self):
+        source = Artifact(path=None, role="source", name="source", text="Исходный текст")
+        final = Artifact(path=None, role="final", name="final", text="И. Петров выполнит проверку")
+        check = Check(
+            text="FAILED, если добавлен факт",
+            kind="llm",
+            input="text",
+            artifacts=["source", "final"],
+            options={"scope": "whole_documents", "judge_schema": "GroundingResult"},
+        )
+        case = TestCase(id="docx", user_phrase="Проверь", scenario="docx", skill="word", artifact_type=".docx", check_list=[check])
+        verdict = GroundingResult(
+            success="failed",
+            reason="Добавлено действие",
+            document_quote="И. Петров выполнит проверку",
+            source_quote="NO_MATCH",
+        )
+        with patch("example.judge.runner.judge_text", AsyncMock(return_value=verdict)) as judge:
+            results = asyncio.run(run_judge(case, ArtifactContext(items=[source, final], processed=True)))
+        self.assertEqual(judge.await_args.kwargs["schema_name"], "GroundingResult")
+        self.assertFalse(results[0].success)
+        self.assertIn("И. Петров выполнит проверку", results[0].reason)
+        self.assertIn("NO_MATCH", results[0].reason)
 
     def test_scope_option_does_not_change_profiles_without_hook(self):
         artifact = Artifact(path=None, role="final", name="final", text="body")

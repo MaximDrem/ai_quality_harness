@@ -14,6 +14,7 @@ import base64
 import functools
 import io
 import os
+import re
 import warnings
 from pathlib import Path
 from typing import Optional, Sequence
@@ -150,11 +151,24 @@ def image_to_data_uri(
     return f"data:image/jpeg;base64,{encoded}"
 
 
+def _validate_grounding_result(verdict, agent_text: str) -> None:
+    if verdict.success != "failed":
+        return
+    normalized_input = re.sub(r"\s+", " ", agent_text)
+    document_quote = re.sub(r"\s+", " ", verdict.document_quote.strip())
+    if document_quote not in normalized_input:
+        raise ValueError("GroundingResult document_quote не является точной цитатой входа")
+    source_quote = verdict.source_quote.strip()
+    if source_quote != "NO_MATCH" and re.sub(r"\s+", " ", source_quote) not in normalized_input:
+        raise ValueError("GroundingResult source_quote не является точной цитатой входа")
+
+
 async def judge_text(
     agent_text: str,
     user_instruction: Optional[str],
     check_instruction: str,
     scenario: str = "presentation",
+    schema_name: str = "JudgeResult",
 ):
     """Оценить текст агента по одной проверке."""
     if not agent_text.strip():
@@ -165,13 +179,20 @@ async def judge_text(
         user_instruction=user_instruction,
         check_instruction=check_instruction,
     )
-    return await _ainvoke_judge(
+    system_prompt = profile.SYSTEM_PROMPT
+    if schema_name == "GroundingResult":
+        system_prompt = getattr(profile, "GROUNDING_SYSTEM_PROMPT", system_prompt)
+    verdict = await _ainvoke_judge(
         [
-            ("system", profile.SYSTEM_PROMPT),
+            ("system", system_prompt),
             ("human", prompt),
         ],
         scenario,
+        schema_name,
     )
+    if schema_name == "GroundingResult":
+        _validate_grounding_result(verdict, agent_text)
+    return verdict
 
 
 async def map_xlsx_layout(
