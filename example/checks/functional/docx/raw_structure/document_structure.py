@@ -31,6 +31,8 @@ def run(check, artifacts, user_phrase=None, context=None):
                 raise ValueError(f"Таблица {data['index']}: не совпадает заголовок")
             if "rows" in table_options and data["row_count"] != int(table_options["rows"]):
                 raise ValueError(f"Таблица {data['index']}: строк {data['row_count']}, ожидалось {table_options['rows']}")
+            if "min_rows" in table_options and data["row_count"] < int(table_options["min_rows"]):
+                raise ValueError(f"Таблица {data['index']}: строк {data['row_count']}, минимум {table_options['min_rows']}")
             rows = table_rows_without_optional_number(table, table_options)
             columns = max((len(row) for row in rows), default=0)
             if "columns" in table_options and columns != int(table_options["columns"]):

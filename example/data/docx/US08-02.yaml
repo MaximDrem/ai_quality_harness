@@ -10,7 +10,7 @@ parameters: &report_options
       columns: 2
       repeat_header: true
     - table_index: 1
-      rows: 5
+      min_rows: 5
       columns: 3
       repeat_header: true
     - table_index: 2

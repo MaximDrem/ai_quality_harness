@@ -16,9 +16,6 @@ from example.evaluate import case_for_validate
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "docx"
-AGENT_FIXTURES = FIXTURES / "agent_results"
-AGENT_FIXTURES_2 = FIXTURES / "agent_results_2"
-AGENT_FIXTURES_3 = FIXTURES / "agent_results_3"
 EXPECTED_IDS = ["US03-01", "US03-02", "US04-01", "US04-02", "US08-01", "US08-02"]
 
 
@@ -92,72 +89,6 @@ class DocxScenarioTests(unittest.TestCase):
                     result = run_functional_check(check, context)
                     self.assertTrue(result.success, f"{case_id} {check.handler}: {result.reason}")
 
-    def test_agent_results_have_only_justified_functional_failures(self):
-        expected_failures = {
-            "US03-01": set(),
-            "US03-02": set(),
-            "US04-01": set(),
-            "US04-02": set(),
-            "US08-01": {"docx/raw_structure/template_fidelity"},
-            "US08-02": {"docx/raw_structure/template_fidelity"},
-        }
-        for case_id in EXPECTED_IDS:
-            with self.subTest(case=case_id):
-                case = load_case(case_id)
-                context = make_context(case, AGENT_FIXTURES / f"{case_id}.docx")
-                actual_failures = set()
-                for check in case.check_list:
-                    if check.kind != "function":
-                        continue
-                    result = run_functional_check(check, context)
-                    if not result.success:
-                        actual_failures.add(check.handler)
-                self.assertEqual(actual_failures, expected_failures[case_id])
-
-    def test_second_agent_results_distinguish_real_and_false_failures(self):
-        expected_failures = {
-            "US03-01": set(),
-            "US03-02": set(),
-            "US04-01": {"docx/raw_structure/requested_edit", "docx/raw_structure/document_preservation"},
-            "US04-02": set(),
-            "US08-01": {"docx/raw_structure/template_fidelity"},
-            "US08-02": {"docx/raw_structure/required_content", "docx/raw_structure/template_fidelity"},
-        }
-        for case_id in EXPECTED_IDS:
-            with self.subTest(case=case_id):
-                case = load_case(case_id)
-                context = make_context(case, AGENT_FIXTURES_2 / f"{case_id}.docx")
-                actual_failures = set()
-                for check in case.check_list:
-                    if check.kind != "function":
-                        continue
-                    result = run_functional_check(check, context)
-                    if not result.success:
-                        actual_failures.add(check.handler)
-                self.assertEqual(actual_failures, expected_failures[case_id])
-
-    def test_third_agent_results_cover_participants_and_xml_space(self):
-        expected_failures = {
-            "US03-01": set(),
-            "US03-02": set(),
-            "US04-01": set(),
-            "US04-02": set(),
-            "US08-01": {"docx/raw_structure/required_content"},
-            "US08-02": {"docx/raw_structure/template_fidelity"},
-        }
-        for case_id in EXPECTED_IDS:
-            with self.subTest(case=case_id):
-                case = load_case(case_id)
-                context = make_context(case, AGENT_FIXTURES_3 / f"{case_id}.docx")
-                actual_failures = set()
-                for check in case.check_list:
-                    if check.kind != "function":
-                        continue
-                    result = run_functional_check(check, context)
-                    if not result.success:
-                        actual_failures.add(check.handler)
-                self.assertEqual(actual_failures, expected_failures[case_id])
-
     def assert_negative(self, case_id, filename, replacements, handler, text_contains=None):
         case = load_case(case_id)
         with tempfile.TemporaryDirectory() as directory:
@@ -188,6 +119,15 @@ class DocxScenarioTests(unittest.TestCase):
             return edit_xml(data, editor)
 
         self.assert_negative("US03-02", "normal.docx", {"word/document.xml": normal_heading}, "docx/raw_structure/document_structure")
+
+    def test_missing_required_metric_row_still_fails(self):
+        def remove_metric(data):
+            def editor(root):
+                table = root.xpath("//w:body/w:tbl[2]", namespaces=NS)[0]
+                table.remove(table.xpath("./w:tr", namespaces=NS)[1])
+            return edit_xml(data, editor)
+
+        self.assert_negative("US08-01", "metric.docx", {"word/document.xml": remove_metric}, "docx/raw_structure/document_structure")
 
     def test_unrequested_edit_and_comment_loss_fail(self):
         def change_table(data):

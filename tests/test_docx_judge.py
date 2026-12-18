@@ -181,7 +181,7 @@ class DocxSectionPairTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         processor = get_processor("docx")
         source = SimpleNamespace(name="source", role="source", path=str(root / "example/data/docx/assets/US03.docx"), structure_hints={})
-        final = SimpleNamespace(name="document", role="final", path=str(root / "tests/fixtures/docx/agent_results/US03-01.docx"), structure_hints={})
+        final = SimpleNamespace(name="document", role="final", path=str(root / "tests/fixtures/docx/US03-01.docx"), structure_hints={})
         source.raw_structure = processor.build_raw_structure(source)
         final.raw_structure = processor.build_raw_structure(final)
         text, _ = build_scoped_input([source, final], {
